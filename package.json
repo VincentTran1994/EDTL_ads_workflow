@@ -6,7 +6,9 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test:worker": "node --test worker/worker.test.ts",
+    "run:once": "node worker/cli.ts"
   },
   "dependencies": {
     "next": "16.5.1",

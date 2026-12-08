@@ -1,0 +1,26 @@
+name: Daily ad run
+
+on:
+  schedule:
+    - cron: "0 14 * * *" # 14:00 UTC
+    - cron: "0 23 * * *" # 23:00 UTC (second run)
+  workflow_dispatch:
+    inputs:
+      live:
+        description: "Run live (off = dry-run)"
+        type: boolean
+        default: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run test:worker
+      # Worker entrypoint with the Firestore store is added once Firebase is connected.
+      # It stays in dry-run mode until Settings.dryRun is switched off in the dashboard.

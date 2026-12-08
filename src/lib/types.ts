@@ -29,7 +29,12 @@ export interface PlannedPost {
   briefId?: string;
   postedTo?: string[];
   platforms: Platform[];
-  status: "planned" | "awaiting_approval" | "approved" | "posted" | "rejected";
+  status: "planned" | "rendering" | "awaiting_approval" | "facebook_drafting" | "facebook_draft" | "approved" | "posted" | "rejected" | "video_failed" | "draft_review";
+  generateVideo?: boolean;
+  renderRequestedAt?: number;
+  heygenVideoId?: string;
+  facebookVideoId?: string;
+  aiGenerated?: boolean;
 }
 
 export interface LogRecord {

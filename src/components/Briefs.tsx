@@ -30,7 +30,7 @@ export default function Briefs({ briefs, posts, onEdit, onDecide }: Props) {
         Campaign briefs ({briefs.filter((b) => b.status === "draft").length} awaiting review)
       </h2>
       <p className="mb-3 text-xs text-zinc-500">
-        Accepting a brief only lets the worker draft a script. Video approval is separate (approval queue), and paid-ad launch is disabled.
+        Accepting a brief lets the worker generate a video and send an unpublished draft to Facebook. Review and publish the draft in Meta Business Suite. Paid-ad launch is disabled.
       </p>
       {briefs.length === 0 ? (
         <p className="text-sm text-zinc-500">No briefs yet. Assistants submit them through the intake API.</p>
@@ -97,7 +97,7 @@ function Detail({ record, post, onEdit, onDecide }: { record: CampaignBriefRecor
       <div className="flex flex-wrap gap-x-4 text-xs text-zinc-500">
         <span>ID {record.id.slice(0, 8)}</span>
         <span>Campaign approval: <b>{record.approvals.campaign}</b></span>
-        <span>Video approval: <b>{post ? post.status.replace("_", " ") : "not started"}</b></span>
+        <span>Video / Facebook draft: <b>{post ? post.status.replaceAll("_", " ") : "not started"}</b></span>
         <span>Paid launch: <b>disabled</b></span>
       </div>
       {record.warnings.map((w) => <p key={w} className="rounded bg-amber-50 p-2 text-amber-800">{w}</p>)}

@@ -1,0 +1,157 @@
+openapi: 3.1.0
+info:
+  title: Sevenfold by EDTL Campaign Intake
+  version: 1.0.0
+  description: Submit a campaign brief for owner review. This action cannot approve, publish, or spend.
+servers:
+  - url: https://us-central1-edtl-ads.cloudfunctions.net/campaignIntake
+paths:
+  /v1/campaign-briefs:
+    post:
+      operationId: submitCampaignBrief
+      summary: Submit a draft Sevenfold campaign brief
+      description: Creates a draft in the EDTL dashboard. The owner must review it before any creative work begins. Never call this operation to approve or publish a campaign.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [idempotencyKey, brief]
+              properties:
+                idempotencyKey:
+                  type: string
+                  pattern: '^[A-Za-z0-9_-]{16,64}$'
+                  description: A unique 16-64 character key for this submission. Reuse the same key if retrying the identical request.
+                requestedAt:
+                  type: string
+                  format: date-time
+                  description: Optional. Omit if a reliable current timestamp is unavailable.
+                brief:
+                  $ref: '#/components/schemas/CampaignBrief'
+      responses:
+        '201':
+          description: Draft created for owner review
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubmissionResult'
+        '200':
+          description: Identical request replayed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubmissionResult'
+        '400': { description: Invalid request envelope }
+        '401': { description: Missing or invalid bearer token }
+        '409': { description: Duplicate brief or reused idempotency key }
+        '422': { description: Invalid campaign brief }
+        '429': { description: Rate limit reached }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Paste the ChatGPT intake token into Custom GPT Action authentication as an API key with Bearer authorization.
+  schemas:
+    CampaignBrief:
+      type: object
+      additionalProperties: false
+      required: [schemaVersion, audience, objective, products, tone, cta, geo, campaignDate]
+      properties:
+        schemaVersion:
+          type: integer
+          const: 1
+        audience:
+          type: string
+          enum: [retail, b2b]
+        objective:
+          type: string
+          enum: [awareness, traffic, leads, sales, restocking]
+        products:
+          type: array
+          minItems: 1
+          maxItems: 5
+          uniqueItems: true
+          items:
+            type: string
+            enum: [hardwound_paper_towels, individual_wrap_toilet_tissue_residential, individual_wrap_toilet_tissue_commercial, jumbo_toilet_tissue, restaurant_napkins]
+        offer:
+          type: string
+          maxLength: 300
+          description: Only use a confirmed offer. Omit if none was supplied.
+        tone:
+          type: string
+          enum: [friendly, professional, urgent, informational, community]
+        cta:
+          type: object
+          additionalProperties: false
+          required: [type]
+          properties:
+            type:
+              type: string
+              enum: [buy_online, request_quote, call, restocking_conversation]
+            destinationUrl:
+              type: string
+              format: uri
+              description: HTTPS URL. Required for buy_online and may be used for request_quote or restocking_conversation.
+            phone:
+              type: string
+              description: US phone number. Required for call and may be used for request_quote or restocking_conversation.
+        geo:
+          type: object
+          additionalProperties: false
+          properties:
+            zip:
+              type: string
+              pattern: '^\d{5}$'
+              description: Required for retail. Use 30548 unless the owner specifies another ZIP.
+            radiusMiles:
+              type: integer
+              minimum: 1
+              maximum: 100
+              description: Only include when the owner gives an actual mileage radius. A 30-minute drive area is not a mileage radius.
+            region:
+              type: string
+              maxLength: 80
+              description: Use Atlanta metro for B2B unless the owner specifies otherwise.
+            venueTypes:
+              type: array
+              uniqueItems: true
+              items:
+                type: string
+                enum: [gym, church, school, mall, restaurant, office, other]
+        campaignDate:
+          type: string
+          format: date
+          description: YYYY-MM-DD, current or future date, no more than two years ahead.
+        budget:
+          type: object
+          additionalProperties: false
+          properties:
+            dailyUsd:
+              type: number
+              exclusiveMinimum: 0
+              maximum: 1000
+            totalUsd:
+              type: number
+              exclusiveMinimum: 0
+              maximum: 50000
+          description: Optional planning information; submitting this does not spend money.
+        notes:
+          type: string
+          maxLength: 1000
+          description: Add audience, drive-time, and creative instructions here. Do not include secrets.
+    SubmissionResult:
+      type: object
+      properties:
+        id: { type: string }
+        status: { type: string, enum: [draft] }
+        replayed: { type: boolean }
+        warnings:
+          type: array
+          items: { type: string }
+        message: { type: string }

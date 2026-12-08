@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build --webpack",
+    "build:intake": "esbuild functions/src/index.ts --bundle --platform=node --target=node22 --format=cjs --packages=external --outfile=functions/lib/index.cjs",
     "start": "next start",
     "lint": "eslint",
     "test:worker": "node --test worker/worker.test.ts",
@@ -25,6 +26,7 @@
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "esbuild": "^0.28.2",
     "eslint": "^10",
     "eslint-config-next": "16.5.1",
     "tailwindcss": "4.3.3",

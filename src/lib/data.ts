@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import {
-  collection, doc, onSnapshot, orderBy, limit, query, setDoc, writeBatch, getFirestore,
+  arrayUnion, collection, doc, onSnapshot, orderBy, limit, query, setDoc, updateDoc, writeBatch, getFirestore,
 } from "firebase/firestore";
 import {
   GoogleAuthProvider, getAuth, onAuthStateChanged, signInWithPopup, signOut, type User,
@@ -11,6 +11,8 @@ import { app } from "./firebase";
 import { DEFAULT_SETTINGS } from "./types";
 import type { LogRecord, PlannedPost, Settings } from "./types";
 import { SAMPLE_POSTS } from "./sample-data";
+import type { CampaignBrief } from "./brief";
+import type { AuditAction, BriefStatus, CampaignBriefRecord } from "./campaign";
 
 export const OWNER_EMAIL = "trancongvuit@gmail.com";
 
@@ -34,6 +36,7 @@ export function useDashboardData(enabled: boolean) {
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [posts, setPosts] = useState<PlannedPost[]>([]);
   const [logs, setLogs] = useState<LogRecord[]>([]);
+  const [briefs, setBriefs] = useState<CampaignBriefRecord[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -49,12 +52,30 @@ export function useDashboardData(enabled: boolean) {
       onSnapshot(query(collection(db, "logs"), orderBy("createdAt", "desc"), limit(50)), (s) => {
         setLogs(s.docs.map((d) => d.data() as LogRecord));
       }, onErr),
+      onSnapshot(query(collection(db, "campaignBriefs"), orderBy("createdAt", "desc"), limit(100)), (s) => {
+        setBriefs(s.docs.map((d) => d.data() as CampaignBriefRecord));
+      }, onErr),
     ];
     return () => unsubs.forEach((u) => u());
   }, [enabled]);
 
   return {
-    settings, posts, logs, error,
+    settings, posts, logs, briefs, error,
+    /** Owner edit of the brief content. Status is unchanged; every change is audited. */
+    editBrief: (id: string, brief: CampaignBrief) =>
+      updateDoc(doc(db, "campaignBriefs", id), {
+        brief, updatedAt: Date.now(),
+        audit: arrayUnion({ at: Date.now(), actor: "owner", action: "edited" satisfies AuditAction }),
+      }),
+    /** Campaign approval only. Video approval and paid launch are separate and not touched here. */
+    decideBrief: (id: string, status: Exclude<BriefStatus, "draft">, note?: string) =>
+      updateDoc(doc(db, "campaignBriefs", id), {
+        status,
+        "approvals.campaign": status === "accepted" ? "approved" : status,
+        updatedAt: Date.now(),
+        ...(note ? { ownerNote: note } : {}),
+        audit: arrayUnion({ at: Date.now(), actor: "owner", action: status satisfies AuditAction, ...(note ? { note } : {}) }),
+      }),
     saveSettings: (next: Settings) => setDoc(doc(db, "settings", "main"), next),
     setPostStatus: (id: string, status: PlannedPost["status"]) =>
       setDoc(doc(db, "posts", id), { status }, { merge: true }),

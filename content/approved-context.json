@@ -1,0 +1,14 @@
+{
+  "approved": false,
+  "approvedBy": null,
+  "approvedAt": null,
+  "brand": "Sevenfold by EDTL",
+  "website": "https://edtlenterprise.com",
+  "facts": [],
+  "forbiddenClaims": [
+    "Do not state prices, discounts, delivery times, stock levels or certifications unless listed in facts.",
+    "Do not describe restaurant napkins as available; they are planned and may only be called coming soon.",
+    "Do not make health, safety or sustainability claims unless listed in facts."
+  ],
+  "_instructions": "Fill facts[] with statements copied from the EDTL website that you have verified, then set approved to true and fill approvedBy/approvedAt (ISO date). The worker will not turn briefs into scripts while approved is false."
+}

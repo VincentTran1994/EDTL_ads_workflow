@@ -2,14 +2,37 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     // Only the owner's verified Google account can use the dashboard data.
-    // The GitHub Actions worker uses the Admin SDK and bypasses these rules.
+    // The GitHub Actions worker and the intake API use the Admin SDK and bypass these rules.
     function isOwner() {
       return request.auth != null
         && request.auth.token.email == "trancongvuit@gmail.com"
         && request.auth.token.email_verified == true;
     }
-    match /{document=**} {
+
+    match /settings/{id} {
       allow read, write: if isOwner();
     }
+    match /posts/{id} {
+      allow read, write: if isOwner();
+    }
+    match /logs/{id} {
+      allow read, write: if isOwner();
+    }
+
+    // Briefs are created only by the intake API (Admin SDK). The owner can review and edit,
+    // but cannot create/delete them, change their source, or enable paid launch.
+    match /campaignBriefs/{id} {
+      allow read: if isOwner();
+      allow create, delete: if false;
+      allow update: if isOwner()
+        && request.resource.data.source == resource.data.source
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.schemaVersion == 1
+        && request.resource.data.approvals.paidLaunch == "disabled"
+        && request.resource.data.status in ['draft', 'accepted', 'changes_requested', 'rejected']
+        && request.resource.data.audit.size() > resource.data.audit.size();
+    }
+
+    // intakeKeys and intakeRate: no client access (default deny).
   }
 }

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { PlannedPost, Settings } from "@/lib/types";
 import { useAuth, useDashboardData } from "@/lib/data";
+import Briefs from "./Briefs";
 
 const badge: Record<string, string> = {
   planned: "bg-zinc-200 text-zinc-800",
@@ -128,6 +129,8 @@ function Panels({ onSignOut }: { onSignOut: () => void }) {
           </Card>
         </div>
       </div>
+
+      <Briefs briefs={data.briefs} posts={posts} onEdit={data.editBrief} onDecide={data.decideBrief} />
 
       {posts.length === 0 && (
         <Card title="No plan yet">

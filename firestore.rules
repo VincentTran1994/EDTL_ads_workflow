@@ -1,0 +1,15 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Only the owner's verified Google account can use the dashboard data.
+    // The GitHub Actions worker uses the Admin SDK and bypasses these rules.
+    function isOwner() {
+      return request.auth != null
+        && request.auth.token.email == "trancongvuit@gmail.com"
+        && request.auth.token.email_verified == true;
+    }
+    match /{document=**} {
+      allow read, write: if isOwner();
+    }
+  }
+}

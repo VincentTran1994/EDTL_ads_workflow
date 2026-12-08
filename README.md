@@ -1,36 +1,45 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# EDTL Ads Workflow
 
-## Getting Started
+Automated advertising workflow for edtlenterprise.com: 30/60/90-day campaign plans, AI-written scripts, video generation, an approval queue, and scheduled posting to social platforms. Everything is **dry-run by default**.
 
-First, run the development server:
+## Status
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+| Piece | State |
+|---|---|
+| Worker core (run, kill switch, dry-run) | Done, tested |
+| Log retention and cleanup | Done, tested |
+| GitHub Actions schedule (2x/day) + manual trigger | Done (runs tests only for now) |
+| Firestore store | Not started |
+| Dashboard UI (plans, approvals, logs, settings) | Not started |
+| Gemini planning/copy | Not started |
+| HeyGen video | Not started |
+| Meta / TikTok posting | Not started |
+
+## Quick test (no waiting for cron)
+
+```
+npm install
+npm run test:worker      # unit tests
+npm run run:once         # one dry-run, sample data, about 1 second
+npm run run:once -- --kill   # confirm the kill switch stops a run
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+On GitHub: Actions, "Daily ad run", **Run workflow**.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Layout
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+- `src/lib/` shared types and retention rules
+- `worker/` scheduled job: `run.ts`, `cleanup.ts`, `store.ts`, `cli.ts`
+- `.github/workflows/daily-run.yml` cron plus manual trigger
+- `src/app/` Next.js dashboard (scaffold only)
 
-## Learn More
+## Safety
 
-To learn more about Next.js, take a look at the following resources:
+- `dryRun` defaults to true. `killSwitch` stops every run.
+- Posts go to the approval queue first, never straight to posted.
+- Logs: 30 days (ok), 90 days (failed). Messages truncated at 1000 chars.
+- Secrets live in GitHub Actions secrets, never in code.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Cost target
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Firebase Spark plan (no billing account), GitHub Actions free tier. Paid: HeyGen API usage and ad spend only.

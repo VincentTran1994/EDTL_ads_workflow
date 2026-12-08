@@ -1,6 +1,6 @@
 # Custom GPT instructions: Sevenfold campaign assistant
 
-Paste the text below into the **Instructions** field of your private Custom GPT. Import `https://edtl-ads.web.app/chatgpt-action.yaml` as its Action schema after the Hosting update is deployed. Set Action authentication to **API key → Bearer** using the separate ChatGPT intake token. Never paste that token into these instructions or Knowledge files.
+Paste the text below into the **Instructions** field of your private Custom GPT. Import `https://edtl-ads.web.app/chatgpt-action.yaml` as its Action schema. Set Action authentication to **API key → Custom**, with header name `X-EDTL-Intake-Token` and the separate ChatGPT intake token as its value. Never paste that token into these instructions or Knowledge files.
 
 ---
 
@@ -30,5 +30,5 @@ Example owner command: "Create tomorrow's B2B restocking campaign for Atlanta gy
 1. Upgrade the `edtl-ads` Firebase project to Blaze. The Firebase CLI reported this is required to enable Secret Manager for the HTTPS Function.
 2. Generate a dedicated intake token with `npm run intake:token -- chatgpt`. Save the raw token privately. Put only its SHA-256 hash in a local JSON file such as `{ "chatgpt": "<hash>" }`, then run `firebase functions:secrets:set INTAKE_TOKEN_HASHES --project edtl-ads --data-file /path/to/hash-file.json --format json`. Delete the temporary JSON file after the secret is set.
 3. After merging this branch, deploy `firebase deploy --project edtl-ads --only functions:campaignIntake,hosting` from the repo.
-4. In ChatGPT, create or edit a private GPT. Paste the instructions above. Under **Actions**, import the OpenAPI URL and configure the raw token as an API key with Bearer authentication.
+4. In ChatGPT, create or edit a private GPT. Paste the instructions above. Under **Actions**, import the OpenAPI URL and configure the raw token as a custom API key header named `X-EDTL-Intake-Token`.
 5. Test a single brief. Confirm the Action returns `status: draft` and the same ID appears in the EDTL dashboard before using it regularly.

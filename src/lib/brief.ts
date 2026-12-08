@@ -53,7 +53,6 @@ export type BriefValidation =
 export const LIMITS = { offer: 300, notes: 1000, region: 80, url: 500, maxDailyUsd: 1000, maxTotalUsd: 50000 } as const;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-// eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u001f\u007f]/;
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -120,7 +119,7 @@ export function validateBrief(input: unknown, now: Date = new Date()): BriefVali
   const tone = oneOf(input.tone, TONES, "tone", errors);
 
   // products
-  let products: Product[] = [];
+  const products: Product[] = [];
   if (!Array.isArray(input.products) || input.products.length < 1 || input.products.length > PRODUCTS.length) {
     errors.push(`products: provide 1-${PRODUCTS.length} items`);
   } else {
@@ -161,7 +160,7 @@ export function validateBrief(input: unknown, now: Date = new Date()): BriefVali
   }
 
   // geo
-  let geo: CampaignBrief["geo"] = {};
+  const geo: CampaignBrief["geo"] = {};
   if (!isRecord(input.geo)) {
     errors.push("geo: must be an object");
   } else {

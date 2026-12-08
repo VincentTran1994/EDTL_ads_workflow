@@ -4,6 +4,7 @@ import { getApps, initializeApp } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
 import { FirestoreIntakeStore } from "../../server/intake/firestore-store.ts";
 import { handleIntake, INTAKE_PATH, MAX_BODY_BYTES } from "../../server/intake/handler.ts";
+import { handleCampaignMcp } from "./mcp.ts";
 
 const intakeTokenHashes = defineSecret("INTAKE_TOKEN_HASHES");
 if (!getApps().length) initializeApp();
@@ -42,6 +43,11 @@ export const campaignIntake = onRequest({
   try {
     const headers: Record<string, string | undefined> = {};
     for (const [key, value] of Object.entries(req.headers)) headers[key] = Array.isArray(value) ? value[0] : value;
+    if (path === "/mcp") {
+      const reply = await handleCampaignMcp(req.method, headers, raw, tokens, new FirestoreIntakeStore(getFirestore()));
+      res.status(reply.status).json(reply.body);
+      return;
+    }
     const response = await handleIntake({ method: req.method, path, headers, body: raw }, {
       store: new FirestoreIntakeStore(getFirestore()), tokens,
     });

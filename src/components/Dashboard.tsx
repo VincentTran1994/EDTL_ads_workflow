@@ -1,9 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { DEFAULT_SETTINGS } from "@/lib/types";
 import type { PlannedPost, Settings } from "@/lib/types";
-import { SAMPLE_LOGS, SAMPLE_POSTS } from "@/lib/sample-data";
+import { useAuth, useDashboardData } from "@/lib/data";
 
 const badge: Record<string, string> = {
   planned: "bg-zinc-200 text-zinc-800",
@@ -30,12 +29,34 @@ function Card({ title, children }: { title: string; children: React.ReactNode })
 }
 
 export default function Dashboard() {
-  const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
-  const [posts, setPosts] = useState<PlannedPost[]>(SAMPLE_POSTS);
-  const [horizon, setHorizon] = useState<30 | 60 | 90>(30);
+  const auth = useAuth();
 
-  const setStatus = (id: string, status: PlannedPost["status"]) =>
-    setPosts((ps) => ps.map((p) => (p.id === id ? { ...p, status } : p)));
+  if (!auth.ready) return <p className="p-6 text-sm text-zinc-500">Loading…</p>;
+  if (!auth.user) {
+    return (
+      <div className="mx-auto max-w-sm space-y-4 p-10 text-center">
+        <h1 className="text-2xl font-bold">EDTL Ads Workflow</h1>
+        <button className="rounded bg-zinc-900 px-4 py-2 text-white" onClick={() => auth.signIn()}>Sign in with Google</button>
+      </div>
+    );
+  }
+  if (!auth.isOwner) {
+    return (
+      <div className="mx-auto max-w-sm space-y-4 p-10 text-center">
+        <p className="text-sm">{auth.user.email} does not have access.</p>
+        <button className="rounded bg-zinc-900 px-4 py-2 text-white" onClick={() => auth.signOut()}>Sign out</button>
+      </div>
+    );
+  }
+  return <Panels onSignOut={() => auth.signOut()} />;
+}
+
+function Panels({ onSignOut }: { onSignOut: () => void }) {
+  const data = useDashboardData(true);
+  const { settings, posts, logs } = data;
+  const [horizon, setHorizon] = useState<30 | 60 | 90>(30);
+  const setSettings = (s: Settings) => data.saveSettings(s);
+  const setStatus = (id: string, status: PlannedPost["status"]) => data.setPostStatus(id, status);
 
   const queue = posts.filter((p) => p.status === "awaiting_approval");
   const plan = posts.filter((p) => p.horizon <= horizon);
@@ -45,7 +66,10 @@ export default function Dashboard() {
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold">EDTL Ads Workflow</h1>
-          <p className="text-sm text-zinc-500">Sample data. Not connected to Firestore yet.</p>
+          <p className="text-sm text-zinc-500">
+            Live from Firestore. {data.error && <span className="text-red-600">{data.error}</span>}{" "}
+            <button className="underline" onClick={onSignOut}>Sign out</button>
+          </p>
         </div>
         <div className="flex gap-2">
           <span className={`rounded px-3 py-1 text-sm font-medium ${settings.killSwitch ? "bg-red-600 text-white" : "bg-emerald-600 text-white"}`}>
@@ -105,6 +129,12 @@ export default function Dashboard() {
         </div>
       </div>
 
+      {posts.length === 0 && (
+        <Card title="No plan yet">
+          <button className="rounded bg-zinc-900 px-3 py-1 text-sm text-white" onClick={() => data.seedSamplePlan()}>Load sample plan</button>
+        </Card>
+      )}
+
       <Card title="Campaign plan">
         <div className="mb-3 flex gap-2">
           {([30, 60, 90] as const).map((h) => (
@@ -130,7 +160,7 @@ export default function Dashboard() {
 
       <Card title="Recent logs">
         <ul className="space-y-1 font-mono text-xs">
-          {SAMPLE_LOGS.map((l) => (
+          {logs.map((l) => (
             <li key={l.id} className="flex items-center gap-2">
               <Badge value={l.status} />
               <span className="text-zinc-500">{l.step}</span>

@@ -5,11 +5,6 @@ on:
     - cron: "0 14 * * *" # 14:00 UTC
     - cron: "0 23 * * *" # 23:00 UTC (second run)
   workflow_dispatch:
-    inputs:
-      live:
-        description: "Run live (off = dry-run)"
-        type: boolean
-        default: false
 
 jobs:
   run:
@@ -22,5 +17,13 @@ jobs:
           node-version: 24
       - run: npm ci
       - run: npm run test:worker
-      # Worker entrypoint with the Firestore store is added once Firebase is connected.
-      # It stays in dry-run mode until Settings.dryRun is switched off in the dashboard.
+      # Needs the FIREBASE_SERVICE_ACCOUNT repo secret. Skipped with a notice until it exists.
+      - name: Run worker
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          if [ -z "$FIREBASE_SERVICE_ACCOUNT" ]; then
+            echo "::warning::FIREBASE_SERVICE_ACCOUNT secret not set; skipping worker run"
+          else
+            node worker/main.ts
+          fi

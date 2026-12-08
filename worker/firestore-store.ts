@@ -3,10 +3,10 @@ import { FieldValue, getFirestore } from "firebase-admin/firestore";
 import type { LogRecord, PlannedPost, Settings } from "../src/lib/types.ts";
 import { DEFAULT_SETTINGS } from "../src/lib/types.ts";
 import type { CampaignBriefRecord } from "../src/lib/campaign.ts";
-import type { Store } from "./store.ts";
+import type { VideoStore } from "./store.ts";
 
 // Reads the service account from FIREBASE_SERVICE_ACCOUNT (JSON string, from a GitHub secret).
-export function createFirestoreStore(): Store {
+export function createFirestoreStore(): VideoStore {
   const raw = process.env.FIREBASE_SERVICE_ACCOUNT;
   if (!raw) throw new Error("FIREBASE_SERVICE_ACCOUNT is not set");
   if (!getApps().length) {
@@ -34,6 +34,30 @@ export function createFirestoreStore(): Store {
     async listDuePosts() {
       const snap = await db.collection("posts").where("status", "==", "planned").get();
       return snap.docs.map((d) => d.data() as PlannedPost);
+    },
+    async listVideoPosts() {
+      const snap = await db.collection("posts").where("generateVideo", "==", true).get();
+      return snap.docs.map((d) => d.data() as PlannedPost);
+    },
+    async transition(post: PlannedPost, changes: Partial<PlannedPost>, publishDay?: string) {
+      const ref = db.collection("posts").doc(post.id);
+      const slot = publishDay ? db.collection("facebookPublishDays").doc(publishDay) : undefined;
+      return db.runTransaction(async (tx) => {
+        const [current, settings, reserved] = await Promise.all([
+          tx.get(ref), tx.get(db.doc("settings/main")), slot && tx.get(slot),
+        ]);
+        const flags = { ...DEFAULT_SETTINGS, ...settings.data() };
+        const saved = current.data() as PlannedPost | undefined;
+        if (!saved?.generateVideo || saved.status !== post.status ||
+            saved.heygenVideoId !== post.heygenVideoId ||
+            reserved?.exists) return false;
+        const startingExternalWork = changes.status === "facebook_drafting" ||
+          (post.status === "planned" && changes.status === "rendering");
+        if (startingExternalWork && (flags.dryRun || flags.killSwitch)) return false;
+        if (slot) tx.create(slot, { postId: post.id });
+        tx.update(ref, changes);
+        return true;
+      });
     },
     async updatePost(post: PlannedPost) {
       await db.collection("posts").doc(post.id).set(post);

@@ -75,22 +75,22 @@ test("an accepted brief without approved context waits and logs why", async () =
   assert.ok(store.logs.some((l) => l.status === "skipped" && l.message.includes("approved EDTL context")));
 });
 
-test("an accepted brief with approved context becomes a post that stops at video approval", async () => {
+test("an accepted brief with approved context becomes a queued video post", async () => {
   const store = new MemoryStore();
   store.briefs.push(record("accepted"));
   const { p, calls } = spyProviders();
   const res = await runOnce(store, "r", p, approved);
 
-  assert.equal(res.processed, 1);
+  assert.equal(res.processed, 0);
   const post = store.posts[0];
   assert.equal(post.briefId, "b1");
-  assert.equal(post.status, "awaiting_approval"); // never "approved" or "posted"
-  assert.ok(post.script.includes("[mock]"));
-  assert.ok(post.videoUrl?.startsWith("mock://"));
+  assert.equal(post.status, "planned");
+  assert.equal(post.generateVideo, true);
+  assert.equal(post.script, "");
   assert.equal(store.briefs[0].postId, post.id);
   assert.ok(store.briefs[0].audit.some((a) => a.action === "converted_to_post"));
   assert.equal(store.briefs[0].approvals.paidLaunch, "disabled");
-  assert.equal(calls.publish, 0); // nothing is published
+  assert.equal(calls.scripts + calls.video + calls.publish, 0);
 });
 
 test("kill switch blocks brief conversion", async () => {
@@ -109,17 +109,16 @@ test("dry-run is reflected in logs", async () => {
   assert.ok(store.logs.every((l) => l.message.startsWith("[dry-run]") || l.step === "cleanup"));
 });
 
-test("a video failure keeps the post planned and does not regenerate the script next run", async () => {
+test("brief conversion does not call the legacy video provider", async () => {
   const store = new MemoryStore();
   store.briefs.push(record("accepted"));
   const { p, calls } = spyProviders();
   const failing: Providers = { ...p, video: { async render() { throw new Error("HeyGen video provider is not configured"); } } };
   await runOnce(store, "r1", failing, approved);
   assert.equal(store.posts[0].status, "planned");
-  assert.ok(store.posts[0].script.length > 0);
-  assert.ok(store.logs.some((l) => l.step === "video" && l.status === "failed"));
+  assert.equal(store.posts[0].script, "");
   await runOnce(store, "r2", failing, approved);
-  assert.equal(calls.scripts, 1);
+  assert.equal(calls.scripts, 0);
 });
 
 test("a brief that is edited back out of 'accepted' is not used by an existing post", async () => {

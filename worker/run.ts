@@ -38,6 +38,8 @@ export async function runOnce(
         theme: b.brief.products.map((p) => PRODUCT_LABELS[p]).join(", "),
         hook: b.brief.offer ?? b.brief.objective,
         script: "", caption: "", platforms: ["facebook"], status: "planned", briefId: b.id,
+        generateVideo: true,
+        aiGenerated: true,
       };
       await store.createPost(post);
       await store.markBriefConverted(b.id, post.id, Date.now());
@@ -46,7 +48,8 @@ export async function runOnce(
   }
 
   // 2. Generate script/caption/video for planned posts, then queue for video approval.
-  const due = await store.listDuePosts();
+  // Sample posts are exercised only in dry runs. Live creative uses the video workflow.
+  const due = settings.dryRun ? (await store.listDuePosts()).filter((post) => !post.generateVideo) : [];
   let processed = 0;
 
   for (const post of due) {

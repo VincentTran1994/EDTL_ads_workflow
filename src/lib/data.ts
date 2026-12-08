@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import {
-  arrayUnion, collection, doc, onSnapshot, orderBy, limit, query, setDoc, updateDoc, writeBatch, getFirestore,
+  arrayUnion, collection, doc, onSnapshot, orderBy, limit, query, setDoc, updateDoc, writeBatch, getFirestore, runTransaction,
 } from "firebase/firestore";
 import {
   GoogleAuthProvider, getAuth, onAuthStateChanged, signInWithPopup, signOut, type User,
@@ -77,12 +77,35 @@ export function useDashboardData(enabled: boolean) {
         audit: arrayUnion({ at: Date.now(), actor: "owner", action: status satisfies AuditAction, ...(note ? { note } : {}) }),
       }),
     saveSettings: (next: Settings) => setDoc(doc(db, "settings", "main"), next),
-    setPostStatus: (id: string, status: PlannedPost["status"]) =>
-      setDoc(doc(db, "posts", id), { status }, { merge: true }),
+    addVideoTopic: async (theme: string, day: number, videoUrl?: string, caption?: string, aiGenerated = false) => {
+      if (!theme.trim() || theme.length > 160 || !Number.isInteger(day) || day < 1 || day > 90) {
+        throw new Error("Enter a topic and a campaign day between 1 and 90.");
+      }
+      if (videoUrl && (!/^https:\/\/[^\s]+$/i.test(videoUrl) || !caption?.trim())) {
+        throw new Error("A video needs a public HTTPS URL and a caption.");
+      }
+      const ref = doc(collection(db, "posts"));
+      const post: PlannedPost = {
+        id: ref.id, theme: theme.trim(), day, horizon: day <= 30 ? 30 : day <= 60 ? 60 : 90,
+        hook: "", script: "", caption: caption?.trim() ?? "", platforms: ["facebook"],
+        status: videoUrl ? "awaiting_approval" : "planned", generateVideo: true,
+        ...(videoUrl ? { videoUrl, aiGenerated } : { aiGenerated: true }),
+      };
+      await setDoc(ref, post);
+    },
+    reviewPost: async (expected: PlannedPost, status: "approved" | "rejected") => {
+      const ref = doc(db, "posts", expected.id);
+      await runTransaction(db, async (tx) => {
+        const post = (await tx.get(ref)).data() as PlannedPost | undefined;
+        if (post?.status !== "awaiting_approval" || post.generateVideo) {
+          throw new Error("This post changed. Check the latest version before reviewing it.");
+        }
+        tx.update(ref, { status });
+      });
+    },
     seedSamplePlan: async () => {
       const batch = writeBatch(db);
       SAMPLE_POSTS.forEach((p) => batch.set(doc(db, "posts", p.id), p));
-      batch.set(doc(db, "settings", "main"), DEFAULT_SETTINGS);
       await batch.commit();
     },
   };

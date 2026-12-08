@@ -25,6 +25,9 @@ export interface PlannedPost {
   hook: string;
   script: string;
   caption: string;
+  videoUrl?: string;
+  briefId?: string;
+  postedTo?: string[];
   platforms: Platform[];
   status: "planned" | "awaiting_approval" | "approved" | "posted" | "rejected";
 }

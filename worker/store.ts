@@ -12,7 +12,13 @@ export interface Store {
   updatePost(post: PlannedPost): Promise<void>;
 }
 
-export class MemoryStore implements Store {
+export interface VideoStore extends Store {
+  listVideoPosts(): Promise<PlannedPost[]>;
+  transition(post: PlannedPost, changes: Partial<PlannedPost>, publishDay?: string): Promise<boolean>;
+}
+
+export class MemoryStore implements VideoStore {
+  private publishDays = new Set<string>();
   settings: Settings = { ...DEFAULT_SETTINGS };
   logs: LogRecord[] = [];
   posts: PlannedPost[] = [];
@@ -25,6 +31,19 @@ export class MemoryStore implements Store {
     this.logs = this.logs.filter((l) => !drop.has(l.id));
   }
   async listDuePosts() { return this.posts.filter((p) => p.status === "planned"); }
+  async listVideoPosts() { return this.posts.filter((post) => post.generateVideo); }
+  async transition(post: PlannedPost, changes: Partial<PlannedPost>, publishDay?: string) {
+    const current = this.posts.find(({ id }) => id === post.id);
+    if (!current?.generateVideo || current.status !== post.status ||
+        current.heygenVideoId !== post.heygenVideoId || current.publishAt !== post.publishAt ||
+        (publishDay && this.publishDays.has(publishDay))) return false;
+    const startingExternalWork = changes.status === "publishing" ||
+      (post.status === "planned" && changes.status === "rendering");
+    if (startingExternalWork && (this.settings.dryRun || this.settings.killSwitch)) return false;
+    if (publishDay) this.publishDays.add(publishDay);
+    await this.updatePost({ ...current, ...changes });
+    return true;
+  }
   async updatePost(post: PlannedPost) {
     this.posts = this.posts.map((p) => (p.id === post.id ? post : p));
   }

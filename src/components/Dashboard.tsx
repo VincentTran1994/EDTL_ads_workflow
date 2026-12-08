@@ -1,11 +1,15 @@
 "use client";
 
-import { useState } from "react";
-import type { PlannedPost, Settings } from "@/lib/types";
+import { useState, type FormEvent } from "react";
+import type { Settings } from "@/lib/types";
 import { useAuth, useDashboardData } from "@/lib/data";
 
 const badge: Record<string, string> = {
   planned: "bg-zinc-200 text-zinc-800",
+  rendering: "bg-violet-100 text-violet-800",
+  publishing: "bg-violet-100 text-violet-800",
+  publish_review: "bg-red-100 text-red-800",
+  video_failed: "bg-red-100 text-red-800",
   awaiting_approval: "bg-amber-100 text-amber-800",
   approved: "bg-emerald-100 text-emerald-800",
   posted: "bg-blue-100 text-blue-800",
@@ -16,7 +20,7 @@ const badge: Record<string, string> = {
 };
 
 function Badge({ value }: { value: string }) {
-  return <span className={`rounded px-2 py-0.5 text-xs font-medium ${badge[value] ?? ""}`}>{value.replace("_", " ")}</span>;
+  return <span className={`rounded px-2 py-0.5 text-xs font-medium ${badge[value] ?? ""}`}>{value === "posted" ? "submitted to Facebook" : value.replaceAll("_", " ")}</span>;
 }
 
 function Card({ title, children }: { title: string; children: React.ReactNode }) {
@@ -55,8 +59,31 @@ function Panels({ onSignOut }: { onSignOut: () => void }) {
   const data = useDashboardData(true);
   const { settings, posts, logs } = data;
   const [horizon, setHorizon] = useState<30 | 60 | 90>(30);
-  const setSettings = (s: Settings) => data.saveSettings(s);
-  const setStatus = (id: string, status: PlannedPost["status"]) => data.setPostStatus(id, status);
+  const [actionError, setActionError] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  async function act(action: () => Promise<unknown>) {
+    setActionError(undefined);
+    setBusy(true);
+    try {
+      await action();
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : "The change could not be saved.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const setSettings = (s: Settings) => void act(() => data.saveSettings(s));
+  const nextDay = Math.min(90, Math.max(0, ...posts.filter((p) => p.generateVideo).map((p) => p.day)) + 1);
+  function addTopic(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    void act(async () => {
+      await data.addVideoTopic(String(fields.get("theme") ?? ""), Number(fields.get("day")));
+      form.reset();
+    });
+  }
 
   const queue = posts.filter((p) => p.status === "awaiting_approval");
   const plan = posts.filter((p) => p.horizon <= horizon);
@@ -76,29 +103,47 @@ function Panels({ onSignOut }: { onSignOut: () => void }) {
             {settings.killSwitch ? "KILL SWITCH ON" : "Running"}
           </span>
           <span className={`rounded px-3 py-1 text-sm font-medium ${settings.dryRun ? "bg-amber-500 text-white" : "bg-blue-600 text-white"}`}>
-            {settings.dryRun ? "Dry-run" : "LIVE"}
+            {settings.dryRun ? "Dry-run" : "Rendering enabled"}
           </span>
         </div>
       </header>
+
+      {actionError && <p role="alert" className="text-sm text-red-700">{actionError}</p>}
+      <Card title="Queue a Facebook video">
+        <form onSubmit={addTopic} className="flex flex-wrap items-end gap-3 text-sm">
+          <label className="flex min-w-52 flex-1 flex-col gap-1">
+            Video topic
+            <input name="theme" required maxLength={160} className="rounded border border-zinc-300 px-3 py-2" />
+          </label>
+          <label className="flex flex-col gap-1">
+            Campaign day
+            <input key={nextDay} name="day" type="number" min={1} max={90} required defaultValue={nextDay}
+              className="w-28 rounded border border-zinc-300 px-3 py-2" />
+          </label>
+          <button disabled={busy} className="rounded bg-zinc-900 px-3 py-2 text-white disabled:opacity-50">
+            Queue video
+          </button>
+        </form>
+      </Card>
 
       <div className="grid gap-4 md:grid-cols-3">
         <Card title="Settings">
           <div className="space-y-3 text-sm">
             <label className="flex items-center justify-between">
               Dry-run
-              <input type="checkbox" checked={settings.dryRun} onChange={(e) => setSettings({ ...settings, dryRun: e.target.checked })} />
+              <input type="checkbox" disabled={busy} checked={settings.dryRun} onChange={(e) => setSettings({ ...settings, dryRun: e.target.checked })} />
             </label>
             <label className="flex items-center justify-between">
               Kill switch
-              <input type="checkbox" checked={settings.killSwitch} onChange={(e) => setSettings({ ...settings, killSwitch: e.target.checked })} />
+              <input type="checkbox" disabled={busy} checked={settings.killSwitch} onChange={(e) => setSettings({ ...settings, killSwitch: e.target.checked })} />
             </label>
             <label className="flex items-center justify-between">
-              Daily ad budget ($)
-              <input type="number" min={0} className="w-24 rounded border px-2 py-1" value={settings.dailyBudgetUsd} onChange={(e) => setSettings({ ...settings, dailyBudgetUsd: Number(e.target.value) })} />
+              Planned daily ad budget ($)
+              <input type="number" min={0} disabled={busy} className="w-24 rounded border px-2 py-1" value={settings.dailyBudgetUsd} onChange={(e) => setSettings({ ...settings, dailyBudgetUsd: Number(e.target.value) })} />
             </label>
             <label className="flex items-center justify-between">
-              Monthly video cap ($)
-              <input type="number" min={0} className="w-24 rounded border px-2 py-1" value={settings.monthlyVideoBudgetUsd} onChange={(e) => setSettings({ ...settings, monthlyVideoBudgetUsd: Number(e.target.value) })} />
+              Planned monthly video budget ($)
+              <input type="number" min={0} disabled={busy} className="w-24 rounded border px-2 py-1" value={settings.monthlyVideoBudgetUsd} onChange={(e) => setSettings({ ...settings, monthlyVideoBudgetUsd: Number(e.target.value) })} />
             </label>
           </div>
         </Card>
@@ -117,10 +162,26 @@ function Panels({ onSignOut }: { onSignOut: () => void }) {
                     </div>
                     <p className="mt-1 text-zinc-700">&ldquo;{p.hook}&rdquo;</p>
                     <p className="text-zinc-500">{p.caption}</p>
-                    <div className="mt-2 flex gap-2">
-                      <button className="rounded bg-emerald-600 px-3 py-1 text-white" onClick={() => setStatus(p.id, "approved")}>Approve</button>
-                      <button className="rounded bg-red-600 px-3 py-1 text-white" onClick={() => setStatus(p.id, "rejected")}>Reject</button>
-                    </div>
+                    <p className="mt-1 text-zinc-700">{p.script}</p>
+                    {p.videoUrl && <video className="mt-3 max-h-72 w-full rounded bg-zinc-900" controls playsInline
+                      aria-label={`Preview for ${p.theme}`} preload="metadata" src={p.videoUrl} />}
+                    <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={(event) => {
+                      event.preventDefault();
+                      const value = new FormData(event.currentTarget).get("publishAt");
+                      const publishAt = value ? new Date(String(value)).getTime() : Date.now();
+                      void act(() => data.reviewPost(p, "approved", publishAt));
+                    }}>
+                      {p.generateVideo && (
+                        <label className="flex flex-col gap-1">
+                          Publish after (local time, optional)
+                          <input className="rounded border border-zinc-300 px-2 py-1" type="datetime-local" name="publishAt" />
+                        </label>
+                      )}
+                      <button disabled={busy || (p.generateVideo && !p.videoUrl)}
+                        className="rounded bg-emerald-700 px-3 py-1 text-white disabled:opacity-50">Approve</button>
+                      <button type="button" disabled={busy} className="rounded bg-red-700 px-3 py-1 text-white disabled:opacity-50"
+                        onClick={() => void act(() => data.reviewPost(p, "rejected", 0))}>Reject</button>
+                    </form>
                   </li>
                 ))}
               </ul>
@@ -131,7 +192,7 @@ function Panels({ onSignOut }: { onSignOut: () => void }) {
 
       {posts.length === 0 && (
         <Card title="No plan yet">
-          <button className="rounded bg-zinc-900 px-3 py-1 text-sm text-white" onClick={() => data.seedSamplePlan()}>Load sample plan</button>
+          <button className="rounded bg-zinc-900 px-3 py-1 text-sm text-white" disabled={busy} onClick={() => void act(data.seedSamplePlan)}>Load sample plan</button>
         </Card>
       )}
 
@@ -151,7 +212,14 @@ function Panels({ onSignOut }: { onSignOut: () => void }) {
             {plan.map((p) => (
               <tr key={p.id} className="border-t border-zinc-100">
                 <td className="py-2">{p.day}</td><td>{p.theme}</td><td>{p.hook}</td>
-                <td>{p.platforms.join(", ")}</td><td><Badge value={p.status} /></td>
+                <td>{p.platforms.join(", ")}</td>
+                <td>
+                  <Badge value={p.status} />
+                  {p.status === "approved" && p.publishAt !== undefined && (
+                    <p className="mt-1 text-xs text-zinc-600">After {new Date(p.publishAt).toLocaleString()}</p>
+                  )}
+                  {p.facebookVideoId && <p className="mt-1 text-xs text-zinc-600">Facebook ID {p.facebookVideoId}</p>}
+                </td>
               </tr>
             ))}
           </tbody>

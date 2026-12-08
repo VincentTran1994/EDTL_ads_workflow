@@ -26,7 +26,13 @@ export interface PlannedPost {
   script: string;
   caption: string;
   platforms: Platform[];
-  status: "planned" | "awaiting_approval" | "approved" | "posted" | "rejected";
+  status: "planned" | "rendering" | "awaiting_approval" | "approved" | "publishing" | "posted" | "rejected" | "video_failed" | "publish_review";
+  generateVideo?: boolean;
+  renderRequestedAt?: number;
+  heygenVideoId?: string;
+  videoUrl?: string;
+  publishAt?: number;
+  facebookVideoId?: string;
 }
 
 export interface LogRecord {

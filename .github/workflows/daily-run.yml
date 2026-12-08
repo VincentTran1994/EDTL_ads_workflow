@@ -2,9 +2,12 @@ name: Daily ad run
 
 on:
   schedule:
-    - cron: "0 14 * * *" # 14:00 UTC
-    - cron: "0 23 * * *" # 23:00 UTC (second run)
+    - cron: "13 * * * *"
   workflow_dispatch:
+
+concurrency:
+  group: edtl-video-worker
+  cancel-in-progress: false
 
 jobs:
   run:
@@ -21,6 +24,16 @@ jobs:
       - name: Run worker
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+          EDTL_WEBSITE_CONTEXT: ${{ vars.EDTL_WEBSITE_CONTEXT }}
+          HEYGEN_API_KEY: ${{ secrets.HEYGEN_API_KEY }}
+          HEYGEN_AVATAR_ID: ${{ vars.HEYGEN_AVATAR_ID }}
+          HEYGEN_VOICE_ID: ${{ vars.HEYGEN_VOICE_ID }}
+          FACEBOOK_PUBLISH_ENABLED: ${{ vars.FACEBOOK_PUBLISH_ENABLED }}
+          FACEBOOK_GRAPH_VERSION: ${{ vars.FACEBOOK_GRAPH_VERSION }}
+          FACEBOOK_PAGE_ID: ${{ vars.FACEBOOK_PAGE_ID }}
+          FACEBOOK_PAGE_ACCESS_TOKEN: ${{ secrets.FACEBOOK_PAGE_ACCESS_TOKEN }}
         run: |
           if [ -z "$FIREBASE_SERVICE_ACCOUNT" ]; then
             echo "::warning::FIREBASE_SERVICE_ACCOUNT secret not set; skipping worker run"

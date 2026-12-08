@@ -12,7 +12,7 @@ paths:
       summary: Submit a draft Sevenfold campaign brief
       description: Creates a draft in the EDTL dashboard. The owner must review it before any creative work begins. Never call this operation to approve or publish a campaign.
       security:
-        - bearerAuth: []
+        - actionToken: []
       requestBody:
         required: true
         content:
@@ -46,16 +46,17 @@ paths:
               schema:
                 $ref: '#/components/schemas/SubmissionResult'
         '400': { description: Invalid request envelope }
-        '401': { description: Missing or invalid bearer token }
+        '401': { description: Missing or invalid action token }
         '409': { description: Duplicate brief or reused idempotency key }
         '422': { description: Invalid campaign brief }
         '429': { description: Rate limit reached }
 components:
   securitySchemes:
-    bearerAuth:
-      type: http
-      scheme: bearer
-      description: Paste the ChatGPT intake token into Custom GPT Action authentication as an API key with Bearer authorization.
+    actionToken:
+      type: apiKey
+      in: header
+      name: X-EDTL-Intake-Token
+      description: Paste the dedicated ChatGPT intake token into Custom GPT Action authentication as a custom header value.
   schemas:
     CampaignBrief:
       type: object

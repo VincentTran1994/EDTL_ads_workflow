@@ -19,7 +19,7 @@ GitHub Actions variables: `HEYGEN_AVATAR_ID`, `HEYGEN_VOICE_ID`, `FACEBOOK_PAGE_
 
 Fill `content/approved-context.json` with verified EDTL facts and set `approved` to true before generating creative. The standalone intake server needs `FIREBASE_SERVICE_ACCOUNT` and `INTAKE_TOKEN_HASHES` in its hosting environment; the Firebase Function uses its project identity and the `INTAKE_TOKEN_HASHES` Secret Manager value.
 
-For direct submission from a private Custom GPT, follow [the GPT Action setup](docs/chatgpt-gpt-instructions.md). It uses the Firebase `campaignIntake` HTTPS Function and a dedicated bearer token. Deploying this Function requires the Firebase Blaze plan. Its `INTAKE_TOKEN_HASHES` Secret Manager value contains only token hashes. The GPT can create draft briefs; it cannot approve or publish them.
+For direct submission from a private Custom GPT, follow [the GPT Action setup](docs/chatgpt-gpt-instructions.md). It uses the Firebase `campaignIntake` HTTPS Function and a dedicated `X-EDTL-Intake-Token` header. Deploying this Function requires the Firebase Blaze plan. Its `INTAKE_TOKEN_HASHES` Secret Manager value contains only token hashes. The GPT can create draft briefs; it cannot approve or publish them.
 
 ## Checks
 

@@ -8,7 +8,7 @@ import { handleIntake, INTAKE_PATH, MAX_BODY_BYTES } from "../../server/intake/h
 const intakeTokenHashes = defineSecret("INTAKE_TOKEN_HASHES");
 if (!getApps().length) initializeApp();
 
-/** Public HTTPS transport; the handler requires a per-assistant bearer token. */
+/** Public HTTPS transport; the handler requires a per-assistant action token. */
 export const campaignIntake = onRequest({
   region: "us-central1",
   invoker: "public",

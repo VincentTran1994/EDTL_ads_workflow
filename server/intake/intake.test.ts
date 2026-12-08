@@ -57,6 +57,16 @@ test("valid token creates a draft and the source comes from the token, not the b
   assert.equal(spoof.status, 400); // unknown top-level field
 });
 
+test("Custom GPT token header authenticates without Authorization", async () => {
+  const d = deps();
+  const request = req(env(), { headers: { "content-type": "application/json", "x-edtl-intake-token": TOKEN } }, null);
+  const result = await handleIntake(request, d);
+  assert.equal(result.status, 201);
+  assert.equal([...d.store.records.values()][0].source.assistant, "chatgpt");
+  request.headers["x-edtl-intake-token"] = "wrong-token-0123456789abcdef";
+  assert.equal((await handleIntake(request, d)).status, 401);
+});
+
 test("responses and records never contain the token or its hash", async () => {
   const d = deps();
   const r = await handleIntake(req(env()), d);

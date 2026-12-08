@@ -66,7 +66,10 @@ export async function handleIntake(req: IntakeRequest, deps: IntakeDeps): Promis
   if (Object.keys(deps.tokens).length === 0) return err(503, "intake_not_configured", "No intake tokens configured");
 
   // Authenticate before reading or parsing anything else.
-  const assistant = authenticate(req.headers["authorization"], deps.tokens);
+  // Cloud Functions can intercept Authorization: Bearer as Google IAM credentials.
+  // Custom GPT Actions use a dedicated header; retain Bearer for standalone clients.
+  const actionToken = req.headers["x-edtl-intake-token"];
+  const assistant = authenticate(actionToken ? `Bearer ${actionToken}` : req.headers["authorization"], deps.tokens);
   if (!assistant) return err(401, "unauthorized", "Missing or invalid bearer token");
 
   if (!(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) {

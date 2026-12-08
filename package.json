@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build --webpack",
+    "build": "next build",
     "build:intake": "esbuild functions/src/index.ts --bundle --platform=node --target=node22 --format=cjs --packages=external --outfile=functions/lib/index.cjs",
     "start": "next start",
     "lint": "eslint",
@@ -33,3 +33,4 @@
     "typescript": "^5"
   }
 }
+

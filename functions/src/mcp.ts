@@ -19,12 +19,16 @@ export async function handleCampaignMcp(
   if (Buffer.byteLength(raw, "utf8") > MAX_BODY_BYTES)
     return { status: 413, body: { error: "Request too large" } };
 
-  let request: any;
-  try { request = JSON.parse(raw); } catch { return { status: 400, body: { error: "Invalid JSON" } }; }
-  const id = request?.id;
+  const isObject = (value: unknown): value is Record<string, unknown> =>
+    typeof value === "object" && value !== null && !Array.isArray(value);
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw); } catch { return { status: 400, body: { error: "Invalid JSON" } }; }
+  const request = isObject(parsed) ? parsed : {};
+  const rawId = request.id;
+  const id = typeof rawId === "string" || typeof rawId === "number" || rawId === null ? rawId : undefined;
   const result = (value: unknown) => ({ status: 200, body: { jsonrpc: "2.0", id, result: value } });
   const error = (code: number, message: string) => ({ status: 200, body: { jsonrpc: "2.0", id, error: { code, message } } });
-  if (request?.jsonrpc !== "2.0" || typeof request?.method !== "string")
+  if (request.jsonrpc !== "2.0" || typeof request.method !== "string" || (rawId !== undefined && id === undefined))
     return error(-32600, "Invalid Request");
   if (id === undefined || id === null) return { status: 202, body: {} };
 
@@ -53,9 +57,10 @@ export async function handleCampaignMcp(
       properties: Object.fromEntries(["campaignId", "providerVideoId", "sourceUrl", "title", "caption", "script"].map(k => [k, {type:"string"}])) }
   }] });
   if (request.method !== "tools/call") return error(-32601, "Method not found");
-  const args = request.params?.arguments;
-  if (!args || typeof args !== "object" || Array.isArray(args)) return error(-32602, "Invalid arguments");
-  if (request.params?.name === "attachCampaignVideo") {
+  const params = isObject(request.params) ? request.params : {};
+  const args = params.arguments;
+  if (!isObject(args)) return error(-32602, "Invalid arguments");
+  if (params.name === "attachCampaignVideo") {
     try {
       const video = await attachCampaignVideo(args, assistant);
       return result({content:[{type:"text",text:JSON.stringify(video)}],isError:false});
@@ -63,7 +68,7 @@ export async function handleCampaignMcp(
       return result({content:[{type:"text",text:e instanceof Error ? e.message : "Import failed"}],isError:true});
     }
   }
-  if (request.params?.name !== "submitCampaignBrief") return error(-32602, "Unknown tool");
+  if (params.name !== "submitCampaignBrief") return error(-32602, "Unknown tool");
   const intake = await handleIntake({
     method: "POST", path: INTAKE_PATH,
     headers: { "x-edtl-intake-token": token, "content-type": "application/json" },

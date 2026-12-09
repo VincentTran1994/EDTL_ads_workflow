@@ -11,7 +11,7 @@ import type { Providers } from "./providers/types.ts";
 
 const NOW = new Date("2026-12-08T14:00:00Z");
 
-function record(status: CampaignBriefRecord["status"], id = "b1"): CampaignBriefRecord {
+function record(status: CampaignBriefRecord["status"], id = "b1", assistant = ""): CampaignBriefRecord {
   const v = validateBrief({
     schemaVersion: 1, audience: "b2b", objective: "restocking",
     products: ["hardwound_paper_towels", "jumbo_toilet_tissue"], offer: "Request a restocking quote",
@@ -19,7 +19,7 @@ function record(status: CampaignBriefRecord["status"], id = "b1"): CampaignBrief
     geo: { region: "Atlanta metro", venueTypes: ["gym", "church"] }, campaignDate: "2026-12-20",
   }, NOW);
   assert.ok(v.ok);
-  const r = newDraftRecord({ id, brief: v.ok ? v.brief : (null as never), warnings: [], assistant: "chatgpt", payloadHash: "h", now: NOW.getTime() });
+  const r = newDraftRecord({ id, brief: v.ok ? v.brief : (null as never), warnings: [], assistant, payloadHash: "h", now: NOW.getTime() });
   r.status = status;
   if (status === "accepted") r.approvals.campaign = "approved";
   return r;
@@ -139,4 +139,13 @@ test("the prompt uses the brief and only approved facts", () => {
   for (const s of ["Sevenfold by EDTL", "Hardwound paper towels", "Jumbo toilet tissue", "request quote", "Atlanta metro", "gym, church", "Test fact from the approved website.", "No invented prices."]) {
     assert.ok(prompt.includes(s), s);
   }
+});
+
+test("assistant briefs never enter legacy generation even when accepted before attachment", async () => {
+  const store = new MemoryStore();
+  store.briefs.push(record("accepted", "mcp", "chatgpt"));
+  const { p, calls } = spyProviders();
+  await runOnce(store, "mcp", p, approved);
+  assert.equal(store.posts.length, 0);
+  assert.equal(calls.scripts + calls.video + calls.publish, 0);
 });

@@ -21,7 +21,7 @@ export async function runVideoWorkflow(
 
   const providers = loadProviders();
   const posts = (await store.listVideoPosts())
-    .filter((post) => post.platforms.includes("facebook"))
+    .filter((post) => post.platforms.includes("facebook") && !post.briefId)
     .sort((a, b) => a.day - b.day || a.id.localeCompare(b.id));
 
   const due = posts.find((post) => post.status === "awaiting_approval" &&

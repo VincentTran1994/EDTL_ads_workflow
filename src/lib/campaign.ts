@@ -8,7 +8,8 @@ export type AuditAction =
   | "accepted"
   | "changes_requested"
   | "rejected"
-  | "converted_to_post";
+  | "converted_to_post"
+  | "video_attached";
 
 export interface AuditEntry {
   at: number;
@@ -38,6 +39,7 @@ export interface CampaignBriefRecord {
     paidLaunch: "disabled";
   };
   audit: AuditEntry[];
+  video?: { provider: "heygen"; providerVideoId: string; storagePath: string; bytes: number; title: string; caption: string; script: string; status: "ready"; updatedAt: number };
   postId?: string;
   payloadHash?: string;
 }

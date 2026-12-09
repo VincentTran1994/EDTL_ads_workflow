@@ -1,4 +1,5 @@
 import { authenticate, handleIntake, INTAKE_PATH, MAX_BODY_BYTES } from "../../server/intake/handler.ts";
+import { attachCampaignVideo } from "./video.ts";
 import type { IntakeStore } from "../../server/intake/store.ts";
 
 // Mount this handler at /mcp inside campaignIntake. It uses the same token hashes
@@ -12,7 +13,8 @@ export async function handleCampaignMcp(
 ): Promise<{ status: number; body: unknown }> {
   if (method !== "POST") return { status: 405, body: { error: "Use POST" } };
   const token = headers["x-edtl-intake-token"];
-  if (!authenticate(token ? `Bearer ${token}` : undefined, tokens))
+  const assistant = authenticate(token ? `Bearer ${token}` : undefined, tokens);
+  if (!assistant)
     return { status: 401, body: { error: "Unauthorized" } };
   if (Buffer.byteLength(raw, "utf8") > MAX_BODY_BYTES)
     return { status: 413, body: { error: "Request too large" } };
@@ -43,11 +45,25 @@ export async function handleCampaignMcp(
         brief: { type: "object", description: "CampaignBrief from the published OpenAPI schema" },
       },
     },
+  }, {
+    name: "attachCampaignVideo",
+    description: "Import a completed HeyGen direct MP4 into private storage for review only. Never publishes.",
+    inputSchema: { type: "object", additionalProperties: false,
+      required: ["campaignId", "providerVideoId", "sourceUrl", "title", "caption", "script"],
+      properties: Object.fromEntries(["campaignId", "providerVideoId", "sourceUrl", "title", "caption", "script"].map(k => [k, {type:"string"}])) }
   }] });
   if (request.method !== "tools/call") return error(-32601, "Method not found");
-  if (request.params?.name !== "submitCampaignBrief") return error(-32602, "Unknown tool");
   const args = request.params?.arguments;
   if (!args || typeof args !== "object" || Array.isArray(args)) return error(-32602, "Invalid arguments");
+  if (request.params?.name === "attachCampaignVideo") {
+    try {
+      const video = await attachCampaignVideo(args, assistant);
+      return result({content:[{type:"text",text:JSON.stringify(video)}],isError:false});
+    } catch (e) {
+      return result({content:[{type:"text",text:e instanceof Error ? e.message : "Import failed"}],isError:true});
+    }
+  }
+  if (request.params?.name !== "submitCampaignBrief") return error(-32602, "Unknown tool");
   const intake = await handleIntake({
     method: "POST", path: INTAKE_PATH,
     headers: { "x-edtl-intake-token": token, "content-type": "application/json" },

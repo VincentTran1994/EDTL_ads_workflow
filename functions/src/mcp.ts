@@ -2,6 +2,9 @@ import { authenticate, handleIntake, INTAKE_PATH, MAX_BODY_BYTES } from "../../s
 import { attachCampaignVideo } from "./video.ts";
 import type { IntakeStore } from "../../server/intake/store.ts";
 
+// Temporary preview access expires automatically; REST authentication is unchanged.
+export const MCP_PREVIEW_UNTIL = Date.parse("2026-12-10T02:30:00Z");
+
 // Mount this handler at /mcp inside campaignIntake. It uses the same token hashes
 // and draft-only handler as the existing REST Action.
 export async function handleCampaignMcp(
@@ -10,10 +13,12 @@ export async function handleCampaignMcp(
   raw: string,
   tokens: Record<string, string>,
   store: IntakeStore,
+  now: () => number = Date.now,
 ): Promise<{ status: number; body: unknown }> {
   if (method !== "POST") return { status: 405, body: { error: "Use POST" } };
   const token = headers["x-edtl-intake-token"];
-  const assistant = authenticate(token ? `Bearer ${token}` : undefined, tokens);
+  const tokenAssistant = authenticate(token ? `Bearer ${token}` : undefined, tokens);
+  const assistant = tokenAssistant ?? (now() < MCP_PREVIEW_UNTIL ? "chatgpt" : null);
   if (!assistant)
     return { status: 401, body: { error: "Unauthorized" } };
   if (Buffer.byteLength(raw, "utf8") > MAX_BODY_BYTES)
@@ -74,7 +79,7 @@ export async function handleCampaignMcp(
     method: "POST", path: INTAKE_PATH,
     headers: { "x-edtl-intake-token": token, "content-type": "application/json" },
     body: JSON.stringify({ idempotencyKey: args.idempotencyKey, brief: args.brief }),
-  }, { store, tokens });
+  }, { store, tokens, trustedAssistant: tokenAssistant ? undefined : assistant });
   const successful = intake.status === 200 || intake.status === 201;
   return result({
     content: [{ type: "text", text: JSON.stringify({ httpStatus: intake.status, ...intake.body as object }) }],

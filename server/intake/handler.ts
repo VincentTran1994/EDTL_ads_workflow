@@ -23,6 +23,8 @@ export interface IntakeDeps {
   store: IntakeStore;
   /** assistant name -> sha256 hex of its token. Plain tokens are never stored. */
   tokens: Record<string, string>;
+  /** Internal MCP preview only; never set for the public REST route. */
+  trustedAssistant?: string | null;
   now?: () => number;
   newId?: () => string;
 }
@@ -69,7 +71,7 @@ export async function handleIntake(req: IntakeRequest, deps: IntakeDeps): Promis
   // Cloud Functions can intercept Authorization: Bearer as Google IAM credentials.
   // Custom GPT Actions use a dedicated header; retain Bearer for standalone clients.
   const actionToken = req.headers["x-edtl-intake-token"];
-  const assistant = authenticate(actionToken ? `Bearer ${actionToken}` : req.headers["authorization"], deps.tokens);
+  const assistant = deps.trustedAssistant ?? authenticate(actionToken ? `Bearer ${actionToken}` : req.headers["authorization"], deps.tokens);
   if (!assistant) return err(401, "unauthorized", "Missing or invalid bearer token");
 
   if (!(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) {

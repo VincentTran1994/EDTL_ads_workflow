@@ -9,7 +9,7 @@
     "start": "next start",
     "lint": "eslint",
     "test:worker": "node --test worker/worker.test.ts",
-    "test": "node --test worker/worker.test.ts worker/brief-flow.test.ts src/lib/brief.test.ts src/lib/playback.test.ts server/intake/intake.test.ts",
+    "test": "node --test worker/worker.test.ts worker/brief-flow.test.ts src/lib/brief.test.ts src/lib/playback.test.ts server/intake/intake.test.ts functions/src/mcp.test.ts",
     "intake:start": "node server/intake/main.ts",
     "intake:token": "node server/intake/make-token.ts",
     "run:once": "node worker/cli.ts"

@@ -7,7 +7,7 @@ import { handleIntake, INTAKE_PATH, MAX_BODY_BYTES } from "../../server/intake/h
 import { handleCampaignMcp } from "./mcp.ts";
 
 const intakeTokenHashes = defineSecret("INTAKE_TOKEN_HASHES");
-if (!getApps().length) initializeApp();
+if (!getApps().length) initializeApp({ storageBucket: "edtl-ads.firebasestorage.app" });
 
 /** Public HTTPS transport; the handler requires a per-assistant action token. */
 export const campaignIntake = onRequest({
@@ -15,7 +15,7 @@ export const campaignIntake = onRequest({
   invoker: "public",
   secrets: [intakeTokenHashes],
   maxInstances: 3,
-  timeoutSeconds: 30,
+  timeoutSeconds: 180,
   cors: false,
 }, async (req, res) => {
   res.set("Cache-Control", "no-store");

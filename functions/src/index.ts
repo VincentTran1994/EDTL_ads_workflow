@@ -7,7 +7,7 @@ import { handleIntake, INTAKE_PATH, MAX_BODY_BYTES } from "../../server/intake/h
 import { handleCampaignMcp } from "./mcp.ts";
 
 const intakeTokenHashes = defineSecret("INTAKE_TOKEN_HASHES");
-if (!getApps().length) initializeApp({ storageBucket: "edtl-ads.firebasestorage.app" });
+if (!getApps().length) initializeApp();
 
 /** Public HTTPS transport; the handler requires a per-assistant action token. */
 export const campaignIntake = onRequest({
@@ -15,7 +15,7 @@ export const campaignIntake = onRequest({
   invoker: "public",
   secrets: [intakeTokenHashes],
   maxInstances: 3,
-  timeoutSeconds: 180,
+  timeoutSeconds: 30,
   cors: false,
 }, async (req, res) => {
   res.set("Cache-Control", "no-store");
@@ -58,25 +58,3 @@ export const campaignIntake = onRequest({
   }
 });
 
-/** Owner-only signed preview. No public bucket access or Facebook side effects. */
-export const campaignVideoPreview = onRequest({
-  region: "us-central1", invoker: "public", cors: ["https://edtl-ads.web.app", "https://edtl-ads.firebaseapp.com"], maxInstances: 3,
-}, async (req, res) => {
-  res.set("Cache-Control", "no-store");
-  try {
-    if (req.method !== "POST") { res.sendStatus(405); return; }
-    const token = /^Bearer (.+)$/.exec(req.headers.authorization || "")?.[1];
-    if (!token) { res.sendStatus(401); return; }
-    const {getAuth} = await import("firebase-admin/auth");
-    const owner = await getAuth().verifyIdToken(token);
-    if (owner.email !== "trancongvuit@gmail.com" || !owner.email_verified) { res.sendStatus(403); return; }
-    const {campaignId, providerVideoId} = req.body || {};
-    if (![campaignId, providerVideoId].every(v => typeof v === "string" && /^[A-Za-z0-9_-]{1,100}$/.test(v))) { res.sendStatus(400); return; }
-    const asset = await getFirestore().collection("campaignBriefs").doc(campaignId).collection("videos").doc(providerVideoId).get();
-    const path = `campaign-videos/${campaignId}/${providerVideoId}.mp4`;
-    if (asset.get("status") !== "ready" || asset.get("storagePath") !== path) { res.sendStatus(404); return; }
-    const {getStorage} = await import("firebase-admin/storage");
-    const [url] = await getStorage().bucket().file(path).getSignedUrl({version:"v4", action:"read", expires:Date.now()+15*60*1000});
-    res.json({url});
-  } catch { res.sendStatus(403); }
-});

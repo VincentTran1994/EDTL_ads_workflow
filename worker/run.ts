@@ -25,7 +25,7 @@ export async function runOnce(
   const ctx = usableContext(approvedContext);
 
   // 1. Owner-accepted briefs become planned posts, but only with approved EDTL context.
-  const accepted = await store.listAcceptedBriefsWithoutPost();
+  const accepted = (await store.listAcceptedBriefsWithoutPost()).filter(b => !b.video);
   if (accepted.length && !ctx) {
     await store.addLog(makeLog({
       runId, step: "plan", status: "skipped",

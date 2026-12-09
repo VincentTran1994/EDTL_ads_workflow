@@ -25,7 +25,8 @@ export async function runOnce(
   const ctx = usableContext(approvedContext);
 
   // 1. Owner-accepted briefs become planned posts, but only with approved EDTL context.
-  const accepted = (await store.listAcceptedBriefsWithoutPost()).filter(b => !b.video);
+  // All assistant campaign briefs are review-only; creative comes from ChatGPT/HeyGen MCP.
+  const accepted = (await store.listAcceptedBriefsWithoutPost()).filter(b => !b.source.assistant && !b.video);
   if (accepted.length && !ctx) {
     await store.addLog(makeLog({
       runId, step: "plan", status: "skipped",
@@ -58,7 +59,7 @@ export async function runOnce(
       let gen;
       if (post.briefId) {
         const brief = await store.getBrief(post.briefId);
-        if (!brief || brief.status !== "accepted" || !ctx) {
+        if (!brief || brief.source.assistant || brief.status !== "accepted" || !ctx) {
           await store.addLog(makeLog({ runId, step: "script", status: "skipped", message: `Post ${post.id}: brief not accepted or context not approved` }));
           continue;
         }

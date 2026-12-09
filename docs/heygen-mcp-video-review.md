@@ -1,16 +1,9 @@
-# HeyGen MCP video review
+# Direct HeyGen playback
 
-Generate in ChatGPT using the connected HeyGen MCP, never the legacy paid API worker.
-Submit the brief using submitCampaignBrief and preserve its full ID. On explicit video-generation request, use HeyGen MCP, retain its video ID and check status. If pending, report the ID and resume status retrieval in a subsequent turn; never generate a duplicate merely to check status. Once complete, obtain a direct downloadable MP4 URL (not an editor or watch page), then call attachCampaignVideo with campaignId, providerVideoId, sourceUrl, title, caption and script. Do not log or persist the source URL. Report success only after status ready. Never approve or publish from GPT.
+Submit a draft with submitCampaignBrief. On explicit video request use the connected HeyGen MCP, retain its video ID and retrieve the completed browser-playable media URL. Never generate a second video just to refresh a URL. Call attachCampaignVideo with campaignId, providerVideoId, playbackUrl, title, caption and script. The earlier sourceUrl field remains a compatibility alias. Report ready only when the attachment succeeds.
 
-The dashboard displays the creative in the campaign detail. The Play video button requests a 15-minute signed GCS read URL after owner authentication. The bucket must be private. The functions runtime identity needs object read/write/delete on the bucket and iam.serviceAccounts.signBlob on the signing service account (typically Service Account Token Creator on itself). Enable IAM Credentials API if needed. Keep existing intake secret configuration. Deploy functions, Firestore rules and Hosting together after tests. Do not enable Facebook submission or the legacy paid generation workflow. Future Meta integration should use a fresh signed URL from GCS after explicit approval, not proxy video bytes.
+Firestore stores only metadata and the provider URL, not MP4 bytes. The owner-only dashboard plays the media directly from HeyGen. The URL may act as a bearer credential: never include it in logs, public posts or chat unless requested. Provider URL expiration is not controlled by EDTL. If playback fails, retrieve a fresh URL for the same video ID and attach again. No server-side download or signing endpoint is required.
 
-The import currently allows only exact HeyGen CDN hosts and no redirects, max 100 MiB, MP4 signature and content type validation. Verify actual MCP URL host against a real generation before adding a specific trusted CDN host. No arbitrary URL fetch. Set a bucket lifecycle for campaign-videos/ only after choosing retention; deleting objects leaves metadata, so reconcile expired previews. No automatic deletion is deployed here.
+Deploy campaignIntake, Firestore rules and Hosting after CI succeeds. Preserve the existing intake secret. No new Cloud Storage IAM configuration is needed. If an earlier signed-preview function was actually deployed, retire it separately after verifying no remaining callers. Legacy storage-only campaign records can be refreshed from their existing provider video ID; no stored objects are deleted automatically.
 
-## Acceptance checks
-- Existing brief submission still works.
-- Unknown host, redirects, oversized files, non-MP4, invalid token or another assistant's campaign are rejected.
-- Completed HeyGen video attaches to the existing draft; repeated same video ID does not download again.
-- Owner can play the video; unauthenticated or non-owner users cannot obtain signed URLs.
-- Attached accepted briefs are excluded from legacy generation; Facebook remains disabled.
-- Test a real direct URL and confirm IAM signing works before enabling any subsequent publishing integration.
+The exact CDN host allowlist must be verified against a real HeyGen response; never broaden it to arbitrary hosts. A player page is not necessarily a direct playable media URL. Test actual browser playback before claiming success. Facebook upload/publishing is out of scope and remains disabled.

@@ -1,8 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { getAuth } from "firebase/auth";
-import { app } from "@/lib/firebase";
+import { validatePlaybackUrl } from "@/lib/playback";
 import { AUDIENCES, CTA_TYPES, OBJECTIVES, PRODUCTS, PRODUCT_LABELS, TONES, validateBrief } from "@/lib/brief";
 import type { CampaignBrief, Product } from "@/lib/brief";
 import type { BriefStatus, CampaignBriefRecord } from "@/lib/campaign";
@@ -32,7 +31,7 @@ export default function Briefs({ briefs, posts, onEdit, onDecide }: Props) {
         Campaign briefs ({briefs.filter((b) => b.status === "draft").length} awaiting review)
       </h2>
       <p className="mb-3 text-xs text-zinc-500">
-        HeyGen MCP videos are imported for private review. Imported campaigns do not enter the legacy generation worker. Paid-ad launch is disabled.
+        HeyGen MCP videos play directly from HeyGen for owner review. Assistant campaigns do not enter the legacy generation worker. Paid-ad launch is disabled.
       </p>
       {briefs.length === 0 ? (
         <p className="text-sm text-zinc-500">No briefs yet. Assistants submit them through the intake API.</p>
@@ -99,10 +98,10 @@ function Detail({ record, post, onEdit, onDecide }: { record: CampaignBriefRecor
       <div className="flex flex-wrap gap-x-4 text-xs text-zinc-500">
         <span>ID {record.id}</span>
         <span>Campaign approval: <b>{record.approvals.campaign}</b></span>
-        <span>Video / Facebook draft: <b>{post ? post.status.replaceAll("_", " ") : "not started"}</b></span>
+        <span>Video / Facebook draft: <b>{record.video ? "ready for review" : post ? post.status.replaceAll("_", " ") : "not started"}</b></span>
         <span>Paid launch: <b>disabled</b></span>
       </div>
-      {record.video && <VideoPreview key={record.video.providerVideoId} video={record.video} campaignId={record.id} />}
+      {record.video && <VideoPreview key={record.video.providerVideoId + record.video.updatedAt} video={record.video} />}
       {record.warnings.map((w) => <p key={w} className="rounded bg-amber-50 p-2 text-amber-800">{w}</p>)}
 
       <div className="grid gap-3 md:grid-cols-3">
@@ -157,28 +156,15 @@ function Detail({ record, post, onEdit, onDecide }: { record: CampaignBriefRecor
   );
 }
 
-function VideoPreview({video, campaignId}: {video: NonNullable<CampaignBriefRecord["video"]>; campaignId: string}) {
-  const [url, setUrl] = useState("");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  async function load() {
-    setBusy(true); setError("");
-    try {
-      const token = await getAuth(app).currentUser?.getIdToken();
-      if (!token) throw new Error("Sign in again");
-      const response = await fetch("https://us-central1-edtl-ads.cloudfunctions.net/campaignVideoPreview", {
-        method: "POST", headers: {Authorization: "Bearer " + token, "Content-Type": "application/json"},
-        body: JSON.stringify({campaignId, providerVideoId: video.providerVideoId})
-      });
-      if (!response.ok) throw new Error("Could not load preview");
-      setUrl((await response.json()).url);
-    } catch { setError("Preview unavailable. Try again."); }
-    finally { setBusy(false); }
-  }
+function VideoPreview({video}: {video: NonNullable<CampaignBriefRecord["video"]>}) {
+  const [failed, setFailed] = useState(false);
+  let url: string | undefined;
+  try { url = validatePlaybackUrl(video.playbackUrl); } catch { /* Old storage-only record or unsupported URL. */ }
   return <section className="space-y-2 rounded border p-3">
-    <strong>{video.title}</strong><p>{video.caption}</p><p className="text-xs text-zinc-500">{video.script}</p>
-    <button type="button" disabled={busy} onClick={load} className="rounded bg-zinc-900 px-3 py-2 text-white">{busy ? "Loading…" : url ? "Refresh playback" : "Play video"}</button>
-    {url && <video controls playsInline preload="metadata" className="max-h-96 w-full rounded bg-black" src={url} />}
-    {error && <p role="alert">{error}</p>}
+    <strong>{video.title}</strong>
+    <p>{video.caption}</p><p className="text-xs text-zinc-500">{video.script}</p>
+    {url && <video controls playsInline preload="none" className="max-h-96 w-full rounded bg-black" src={url} onError={() => setFailed(true)} onLoadedData={() => setFailed(false)} />}
+    {(!url || failed) && <p role="alert" className="text-sm text-amber-800">Playback unavailable. Ask the Sevenfold assistant to retrieve the existing HeyGen video URL and attach it again; no new generation is needed. Video ID: {video.providerVideoId}</p>}
+    <p className="text-xs text-zinc-500">Hosted by HeyGen. Review only — nothing is sent to Facebook.</p>
   </section>;
 }

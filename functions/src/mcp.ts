@@ -51,10 +51,11 @@ export async function handleCampaignMcp(
     },
   }, {
     name: "attachCampaignVideo",
-    description: "Import a completed HeyGen direct MP4 into private storage for review only. Never publishes.",
+    description: "Save the completed HeyGen browser-playable video URL for owner review. No file download, storage upload, approval or publication. sourceUrl is a compatibility alias for playbackUrl.",
     inputSchema: { type: "object", additionalProperties: false,
-      required: ["campaignId", "providerVideoId", "sourceUrl", "title", "caption", "script"],
-      properties: Object.fromEntries(["campaignId", "providerVideoId", "sourceUrl", "title", "caption", "script"].map(k => [k, {type:"string"}])) }
+      required: ["campaignId", "providerVideoId", "title", "caption", "script"],
+      anyOf: [{required:["playbackUrl"]},{required:["sourceUrl"]}],
+      properties: Object.fromEntries(["campaignId", "providerVideoId", "playbackUrl", "sourceUrl", "title", "caption", "script"].map(k => [k, {type:"string"}])) }
   }] });
   if (request.method !== "tools/call") return error(-32601, "Method not found");
   const params = isObject(request.params) ? request.params : {};

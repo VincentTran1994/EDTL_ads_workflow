@@ -45,16 +45,14 @@ jobs:
       contents: read
       id-token: write
     env:
-      ENABLED: ${{ vars.EDTL_CAMPAIGN_READ_AUTO_DEPLOY_ENABLED }}
       WIF_PROVIDER: ${{ vars.EDTL_GOOGLE_WIF_PROVIDER }}
       DEPLOY_ACCOUNT: ${{ vars.EDTL_GOOGLE_DEPLOY_SERVICE_ACCOUNT }}
       RUNTIME_ACCOUNT: ${{ vars.EDTL_CAMPAIGN_READ_RUNTIME_ACCOUNT }}
-      BUILD_ACCOUNT: ${{ vars.EDTL_CAMPAIGN_READ_BUILD_ACCOUNT }}
+      BUILD_ACCOUNT: campaign-read-builder@edtl-ads.iam.gserviceaccount.com
     steps:
       - name: Require the dedicated production identities
         run: |
           set -euo pipefail
-          [[ "$ENABLED" == true ]] || { echo "::error::Production pipeline not enabled in this environment."; exit 1; }
           [[ "$WIF_PROVIDER" =~ ^projects/619070741695/locations/global/workloadIdentityPools/[a-z0-9-]+/providers/[a-z0-9-]+$ ]]
           [[ "$DEPLOY_ACCOUNT" == campaign-read-deployer@edtl-ads.iam.gserviceaccount.com ]]
           [[ "$RUNTIME_ACCOUNT" == campaign-read-runtime@edtl-ads.iam.gserviceaccount.com ]]

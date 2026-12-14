@@ -138,3 +138,41 @@ export const campaignPhoto = onRequest({
     res.status(500).json({ error: "Request could not be confirmed. Check the dashboard before any retry." });
   }
 });
+
+import { handlePrivatePhotoDraft } from "./private-photo-draft.ts";
+const privatePhotoDraftHash = defineSecret("PRIVATE_PHOTO_DRAFT_TOKEN_HASH");
+/** A separate endpoint with no Page token, publish action, or approval signer. */
+export const campaignPhotoDraft = onRequest({
+  region: "us-central1",
+  invoker: "public",
+  serviceAccount: "campaign-photo-draft-runtime@edtl-ads.iam.gserviceaccount.com",
+  secrets: [privatePhotoDraftHash],
+  maxInstances: 2,
+  timeoutSeconds: 15,
+  cors: false,
+}, async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  try {
+    const result = await handlePrivatePhotoDraft({
+      method: req.method,
+      path: req.path,
+      raw: req.rawBody?.toString("utf8") ?? "",
+      token: req.get("x-edtl-private-photo-draft-token"),
+    }, {
+      secretHash: privatePhotoDraftHash.value(),
+      now: Date.now,
+      async create(draft) {
+        try {
+          await getFirestore().collection("privatePhotoDrafts").doc(draft.id).create(draft);
+          return "created";
+        } catch (err) {
+          if ((err as { code?: unknown })?.code === 6) return "exists";
+          throw err;
+        }
+      },
+    });
+    res.status(result.status).json(result.body);
+  } catch {
+    res.status(500).json({ error: "Draft could not be confirmed. Check the dashboard before retrying." });
+  }
+});

@@ -34,6 +34,12 @@ service cloud.firestore {
         && request.resource.data.audit.size() > resource.data.audit.size();
     }
 
+    // Private-only photo drafts; browser clients cannot create or alter them.
+    match /privatePhotoDrafts/{id} {
+      allow read: if isOwner();
+      allow write: if false;
+    }
+
     // Organic photo drafts and dispatch state are server-owned.
     match /socialPhotoDrafts/{id} {
       allow read: if isOwner();

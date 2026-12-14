@@ -115,7 +115,7 @@ function Panels({ onSignOut }: { onSignOut: () => void }) {
           </span>
         </div>
       </header>
-      <PhotoDrafts />
+      <PhotoDrafts privateOnly />
 
       {actionError && <p role="alert" className="text-sm text-red-700">{actionError}</p>}
       <Card title="Queue a Facebook video">

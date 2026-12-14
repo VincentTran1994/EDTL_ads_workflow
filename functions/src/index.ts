@@ -96,3 +96,45 @@ export const campaignRead = onRequest({
   if (outcome.body === null) res.status(outcome.status).end();
   else res.status(outcome.status).json(outcome.body);
 });
+
+// Separate credentials and transport. Never expose the Page credential to
+// either campaign intake, reads, or browser code. Default deployment is off.
+import { handlePhotoPublish, postFacebookPhoto } from "./photo-publish.ts";
+import { photoPublishStore } from "./photo-publish-store.ts";
+const photoStageToken = defineSecret("SOCIAL_PHOTO_STAGE_TOKEN_HASH");
+const photoApprovalKey = defineSecret("SOCIAL_PHOTO_APPROVAL_SIGNING_KEY");
+const photoPageToken = defineSecret("SOCIAL_PHOTO_FACEBOOK_PAGE_ACCESS_TOKEN");
+const photoPage = defineString("SOCIAL_PHOTO_FACEBOOK_PAGE_ID", { default: "" });
+const photoVersion = defineString("SOCIAL_PHOTO_FACEBOOK_GRAPH_VERSION", { default: "" });
+const photoLive = defineString("SOCIAL_PHOTO_LIVE_ENABLED", { default: "false" });
+const photoRuntime = defineString("SOCIAL_PHOTO_RUNTIME_ACCOUNT");
+export const campaignPhoto = onRequest({
+  region: "us-central1",
+  invoker: "public",
+  serviceAccount: photoRuntime,
+  secrets: [photoStageToken, photoApprovalKey, photoPageToken],
+  maxInstances: 2,
+  timeoutSeconds: 25,
+  cors: false,
+}, async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  try {
+    const db = getFirestore();
+    // Stage and preview remain available with live publishing off.
+    const allowLive = req.path === "/publish" && photoLive.value() === "true"
+      && (await db.collection("settings").doc("main").get()).data()?.killSwitch === false;
+    const result = await handlePhotoPublish({
+      raw: req.rawBody?.toString("utf8") ?? "", method: req.method, path: req.path,
+      token: req.get("x-edtl-photo-stage-token"), approval: req.get("x-edtl-photo-approval"),
+    }, {
+      pageId: photoPage.value(), enabled: allowLive, stageHash: photoStageToken.value(),
+      approvalKey: photoApprovalKey.value(), now: Date.now, store: photoPublishStore(db),
+      publish: (draft) => postFacebookPhoto(draft, photoPageToken.value(), photoVersion.value()),
+    });
+    res.status(result.status).json(result.body);
+  } catch {
+    // A post may have succeeded if the last write failed. Keep the claim;
+    // check the Page manually instead of offering another submit.
+    res.status(500).json({ error: "Request could not be confirmed. Check the dashboard before any retry." });
+  }
+});

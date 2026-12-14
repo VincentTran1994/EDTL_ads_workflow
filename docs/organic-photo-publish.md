@@ -1,0 +1,21 @@
+# Organic Facebook photo posts: review and dispatch
+
+This is a separate, opt-in path for one Facebook Page. It does not alter the existing Reel **draft** worker, call Ads Manager, boost a post, or spend money. Do not enable live dispatch just to validate code or discover a token.
+
+## Flow
+
+1. Prepare the requested image and caption privately. Use the approved Sevenfold logo or exact product media where needed. Verify promotion dates, eligibility, exclusions, and how customers can redeem a deal before drafting a publish request. Do not create or invent a discount in this workflow. Optimize the actual preview image to a PNG or JPEG of at most 512 KiB before showing it.
+2. From the approved cloud client, call the separately deployed `campaignPhoto/draft` endpoint over HTTPS using the draft-staging credential. Body: `id` (new UUID), `imageType`, `imageBase64`, `caption`. The backend fixes the Page destination in its own configuration and returns the immutable draft ID and digest. The dashboard shows the exact stored image, caption, review code, and eventual dispatch result. No payment or new Page action happens during staging.
+3. In the private owner chat, show that exact image, caption, and destination. Ask for explicit approval to publish that post now, not blanket approval or approval to save a draft. The trusted chat caller checks that the approval came from the owner and refers to the displayed immutable draft; if anything changes, stage a new draft and ask again. **A draft token and a request body saying “approved” do not authorize publication.**
+4. The authorized chat caller signs a short-lived, draft-specific approval only after that confirmation. It then submits `id` and `digest` to `campaignPhoto/publish`. The function validates the approval, current destination, and live/kill switches, claims once in Firestore, and posts exactly the archived image and caption.
+5. Treat a verified Page post ID as a posted result. If provider acceptance is unclear, the dashboard stays at “Check the Page before trying again” or “Publishing or awaiting confirmation” if the status write failed. Inspect Meta Business Suite before attempting any new manual publish. Never auto-retry an uncertain send.
+
+## Configuration and rollout
+
+- Deploy only the new `campaignPhoto` function and required Firestore rules/dashboard using an explicitly approved release process. Existing Campaign Read deployment does not deploy it. Use a dedicated runtime service identity and limit access to the smallest feasible scope; do not reuse the read-only or intake identities.
+- Set `SOCIAL_PHOTO_FACEBOOK_PAGE_ID` to the verified **Sevenfold by EDTL** Page ID and `SOCIAL_PHOTO_FACEBOOK_GRAPH_VERSION` to the supported Page API version. Provide a server-side `SOCIAL_PHOTO_FACEBOOK_PAGE_ACCESS_TOKEN` authorized for organic photo posts on that page. No personal login, token, or signing secret belongs in the dashboard, repository, or chat. See [Meta Page feed docs](https://developers.facebook.com/docs/graph-api/reference/page/feed/).
+- Provision independent credentials: a random 32-byte base64url draft token (server stores its SHA-256 hex digest in `SOCIAL_PHOTO_STAGE_TOKEN_HASH`), and a separate 32-byte hex `SOCIAL_PHOTO_APPROVAL_SIGNING_KEY` shared only with the trusted, approval-gated cloud caller. Firestore photo documents are server-written and only the verified dashboard owner can read them.
+- For dispatch, header `X-EDTL-Photo-Approval` is `<expiresEpochMs>.<hmacSha256Hex>` with at most five minutes remaining. Sign five newline-delimited fields: `edtl:facebook:organic-photo:v1`, draft ID, digest, configured Page ID, and expiresEpochMs. Validate the genuine chat approval before signing; never expose a signer to a draft or arbitrary tool caller. The attestation is valid for a single dispatch claim.
+- `SOCIAL_PHOTO_LIVE_ENABLED` defaults to `false`. The dashboard's global kill switch must explicitly be off as well. The existing Reel dry-run setting is unchanged and is not the photo live switch.
+- First verify dashboard preview and approval/disabled paths with synthetic media, with Facebook calls mocked. Then provision the trusted chat caller and verify its identity/approval gate. An owner-approved real post is a separate action. No chat connector, signing secret, Page access, or live post is provisioned by this commit.
+

@@ -4,6 +4,7 @@ import { useState, type FormEvent } from "react";
 import type { Settings } from "@/lib/types";
 import { useAuth, useDashboardData } from "@/lib/data";
 import Briefs from "./Briefs";
+import PhotoDrafts from "./PhotoDrafts";
 
 const badge: Record<string, string> = {
   planned: "bg-zinc-200 text-zinc-800",
@@ -114,6 +115,7 @@ function Panels({ onSignOut }: { onSignOut: () => void }) {
           </span>
         </div>
       </header>
+      <PhotoDrafts />
 
       {actionError && <p role="alert" className="text-sm text-red-700">{actionError}</p>}
       <Card title="Queue a Facebook video">

@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
+import { AUDIENCES, OBJECTIVES, PRODUCTS, CTA_TYPES, VENUE_TYPES } from "../../src/lib/brief.ts";
 
 const toolName = "readCampaignSummary";
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
@@ -11,6 +12,32 @@ const enumValue = (value: unknown, allowed: Set<string>) =>
 const timestamp = (value: unknown) =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= 8.64e15
     ? new Date(value).toISOString() : null;
+
+const enumList = (value: unknown, allowed: readonly string[]) =>
+  Array.isArray(value) ? [...new Set(value.filter((item): item is string =>
+    typeof item === "string" && allowed.includes(item)))].slice(0, 12) : [];
+function briefTargeting(value: unknown) {
+  const brief = object(value);
+  if (!brief) return null;
+  const geo = object(brief.geo);
+  const region = geo?.region;
+  const zip = geo?.zip;
+  const radius = geo?.radiusMiles;
+  const campaignDate = brief.campaignDate;
+  return {
+    audience: enumValue(brief.audience, new Set(AUDIENCES)),
+    objective: enumValue(brief.objective, new Set(OBJECTIVES)),
+    products: enumList(brief.products, PRODUCTS),
+    callToAction: enumValue(object(brief.cta)?.type, new Set(CTA_TYPES)),
+    campaignDate: typeof campaignDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(campaignDate) ? campaignDate : null,
+    plannedGeography: {
+      region: typeof region === "string" && region.length <= 80 ? region : null,
+      zip: typeof zip === "string" && /^\d{5}$/.test(zip) ? zip : null,
+      radiusMiles: typeof radius === "number" && Number.isFinite(radius) && radius > 0 && radius <= 100 ? radius : null,
+      venueTypes: enumList(geo?.venueTypes, VENUE_TYPES),
+    },
+  };
+}
 
 export interface CampaignReader {
   countDrafts(): Promise<number>;
@@ -52,7 +79,7 @@ export async function handleCampaignRead(
   if (request.method === "ping") return ok({});
   if (request.method === "tools/list") return ok({ tools: [{
     name: toolName,
-    description: "Count EDTL drafts in Firestore and, if given a campaign ID, return its review status only. Does not return marketing copy, customer data, or media URLs.",
+    description: "Count EDTL drafts in Firestore and, if given a campaign ID, return review status and planned campaign targeting. Planned targeting is not delivered ad reach. Does not return marketing copy, customer data, or media URLs.",
     annotations: { readOnlyHint: true, destructiveHint: false },
     inputSchema: { type: "object", additionalProperties: false, properties: {
       campaignId: { type: "string", description: "Optional existing campaign UUID", pattern: uuid.source },
@@ -82,6 +109,7 @@ export async function handleCampaignRead(
           status: enumValue(record.status, briefStatuses),
           campaignApproval: enumValue(object(record.approvals)?.campaign, campaignApprovals),
           updatedAt: timestamp(record.updatedAt),
+          targeting: briefTargeting(record.brief),
         } : null,
       } : {}),
     };

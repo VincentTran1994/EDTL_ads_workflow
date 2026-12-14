@@ -44,12 +44,17 @@ test("advertises one read-only tool and rejects write tools and collection overr
 test("aggregates by default and returns only the approved status fields for one campaign", async () => {
   const f = fixture({ status: "accepted", updatedAt: 0,
     approvals: { campaign: "approved", paidLaunch: "disabled" },
-    brief: { internal: "do not return" }, video: { playbackUrl: "do not return" }, ownerNote: "do not return" });
+    brief: { internal: "do not return", objective: "leads", audience: "b2b",
+      products: ["hardwound_paper_towels", "private"], campaignDate: "2026-12-20",
+      cta: { type: "request_quote", destinationUrl: "do not return" },
+      geo: { region: "Atlanta metro", zip: "30548", radiusMiles: 30, venueTypes: ["restaurant", "office"], private: "do not return" } }, video: { playbackUrl: "do not return" }, ownerNote: "do not return" });
   assert.deepEqual(summary((await f.run(call())).body), { draftCount: 7 });
   assert.deepEqual(f.reads, ["count"]);
   assert.deepEqual(summary((await f.run(call({ campaignId: id }))).body), {
     draftCount: 7,
-    campaign: { id, status: "accepted", campaignApproval: "approved", updatedAt: "1970-01-01T00:00:00.000Z" },
+    campaign: { id, status: "accepted", campaignApproval: "approved", updatedAt: "1970-01-01T00:00:00.000Z",
+      targeting: { audience: "b2b", objective: "leads", products: ["hardwound_paper_towels"], callToAction: "request_quote",
+        campaignDate: "2026-12-20", plannedGeography: { region: "Atlanta metro", zip: "30548", radiusMiles: 30, venueTypes: ["restaurant", "office"] } } },
   });
   assert.deepEqual(f.reads, ["count", "count", id]);
 });

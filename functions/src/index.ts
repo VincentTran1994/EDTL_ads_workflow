@@ -87,7 +87,9 @@ export const campaignRead = onRequest({
       },
       async getStatus(id) {
         const snap = await campaigns().where(FieldPath.documentId(), "==", id)
-          .select("status", "approvals.campaign", "updatedAt").limit(1).get();
+          .select("status", "approvals.campaign", "updatedAt", "brief.audience", "brief.objective", "brief.products",
+            "brief.campaignDate", "brief.cta.type", "brief.geo.region", "brief.geo.zip",
+            "brief.geo.radiusMiles", "brief.geo.venueTypes").limit(1).get();
         return snap.docs[0]?.data() ?? null;
       },
     });

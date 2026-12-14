@@ -3,8 +3,13 @@
 This adds a separate Cloud Function in the existing Firebase project. Its one MCP
 tool, `readCampaignSummary`, returns the live count of `draft` campaign briefs.
 With an existing campaign UUID, it also returns that campaign's review status,
-approval and last update. A matching campaign record is a marketing brief for
-owner review, not an order, lead or published ad.
+approval, last update, and planned audience, purpose, products, call-to-action, campaign date, and geography. A matching campaign record is a marketing brief for
+owner review, not an order, lead or published ad. Planned geography is not
+measured ad reach. A later aggregate reporting tool needs an authorized provider
+connection and dated metrics; don't estimate actual reach from the brief. Direct
+outreach is tracked separately as confirmed contact events in the sales/CRM
+workflow, optionally linked by campaign ID and contact/lead ID. An impression
+must never mark a named prospect as contacted.
 
 ## Access and boundaries
 - Deploy with a dedicated keyless service account. The Firestore runtime IAM

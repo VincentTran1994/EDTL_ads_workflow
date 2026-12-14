@@ -1,0 +1,108 @@
+name: Release read-only campaign connector
+on:
+  push:
+    branches: [qa, main]
+permissions:
+  contents: read
+  pull-requests: read
+  actions: read
+concurrency:
+  group: campaign-read-release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Check owner approval and QA provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TARGET: ${{ github.ref_name == 'qa' && 'qa' || 'production' }}
+        run: |
+          node --test scripts/connector-release.test.mjs
+          node scripts/connector-release.mjs "$RELEASE_TARGET"
+      - run: npm ci
+      - run: npm ci --prefix functions
+      - run: npm test
+      - run: npm run build:intake
+
+  deploy:
+    name: ${{ github.ref_name == 'qa' && 'Deploy and smoke-test QA' || 'Deploy and smoke-test production' }}
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: ${{ github.ref_name == 'qa' && 'campaign-read-qa' || 'campaign-read-production' }}
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+      id-token: write
+    env:
+      RELEASE_TARGET: ${{ github.ref_name == 'qa' && 'qa' || 'production' }}
+      RELEASE_ENABLED: ${{ vars.EDTL_CAMPAIGN_READ_DEPLOY_ENABLED }}
+      FIREBASE_PROJECT: ${{ vars.EDTL_CAMPAIGN_FIREBASE_PROJECT_ID }}
+      PRODUCTION_PROJECT: ${{ vars.EDTL_ADS_PRODUCTION_PROJECT_ID }}
+      RUNTIME_ACCOUNT: ${{ vars.EDTL_CAMPAIGN_READ_RUNTIME_ACCOUNT }}
+      FIREBASE_CLI_VERSION: ${{ vars.EDTL_FIREBASE_CLI_VERSION }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Require an explicitly configured target
+        env:
+          MCP_TOKEN: ${{ secrets.EDTL_CAMPAIGN_READ_SMOKE_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$MCP_TOKEN" =~ ^[A-Za-z0-9_-]{43,128}$ ]] || { echo "::error::Smoke credential is missing or malformed."; exit 1; }
+          [[ "$RELEASE_ENABLED" == 'true' ]] || { echo '::error::Deployment is not enabled for this environment.'; exit 1; }
+          [[ "$FIREBASE_PROJECT" =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ && "$PRODUCTION_PROJECT" =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]]
+          [[ "$FIREBASE_CLI_VERSION" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]
+          [[ "$RUNTIME_ACCOUNT" == *"@$FIREBASE_PROJECT.iam.gserviceaccount.com" ]]
+          if [[ "$RELEASE_TARGET" == qa ]]; then
+            [[ "$FIREBASE_PROJECT" != "$PRODUCTION_PROJECT" ]]
+          else
+            [[ "$FIREBASE_PROJECT" == "$PRODUCTION_PROJECT" ]]
+          fi
+      - run: npm ci
+      - run: npm ci --prefix functions
+      - name: Recheck provenance immediately before auth
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/connector-release.mjs "$RELEASE_TARGET"
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: ${{ vars.EDTL_GOOGLE_WIF_PROVIDER }}
+          service_account: ${{ vars.EDTL_GOOGLE_DEPLOY_SERVICE_ACCOUNT }}
+      - name: Publish only campaignRead
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf 'CAMPAIGN_READ_SERVICE_ACCOUNT=%s\n' "$RUNTIME_ACCOUNT" > "functions/.env.$FIREBASE_PROJECT"
+          npx --yes "firebase-tools@$FIREBASE_CLI_VERSION" deploy --only functions:campaignRead --project "$FIREBASE_PROJECT" --non-interactive
+      - name: Verify Firebase endpoint
+        env:
+          MCP_TOKEN: ${{ secrets.EDTL_CAMPAIGN_READ_SMOKE_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$MCP_TOKEN" =~ ^[A-Za-z0-9_-]{43,128}$ ]] || { echo '::error::QA/production smoke credential is missing.'; exit 1; }
+          url="https://us-central1-${FIREBASE_PROJECT}.cloudfunctions.net/campaignRead/mcp"
+          response="$(mktemp)"
+          trap 'rm -f "$response"' EXIT
+          request='{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"readCampaignSummary","arguments":{}}}'
+          status="$(curl --silent --show-error --max-time 30 --output /dev/null --write-out '%{http_code}' -H 'Content-Type: application/json' --data "$request" "$url")"
+          [[ "$status" == 401 ]] || { echo "::error::Expected 401 from unauthorized request; got $status."; exit 1; }
+          printf 'X-EDTL-Read-Token: %s\n' "$MCP_TOKEN" |
+            curl --fail --silent --show-error --max-time 30 --output "$response" --header @- -H 'Content-Type: application/json' --data "$request" "$url"
+          jq -e '.result.isError == false and ((.result.content[0].text | fromjson | .draftCount) | (type == "number" and . >= 0 and floor == .))' "$response" >/dev/null
+          echo "Verified live read and unauthenticated denial."

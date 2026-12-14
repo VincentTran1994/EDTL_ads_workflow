@@ -73,3 +73,18 @@ test("does not disclose backend failure details", async () => {
     content: [{ type: "text", text: "Could not read campaign data." }], isError: true,
   });
 });
+
+test("supports separate existing and cloud credentials and fails closed on invalid config", async () => {
+  const f = fixture();
+  const cloud = "C".repeat(43);
+  const cloudHash = createHash("sha256").update(cloud).digest("hex");
+  const both = `${hash},${cloudHash}`;
+  assert.equal((await f.run(call(), token, both)).status, 200);
+  assert.equal((await f.run(call(), cloud, both)).status, 200);
+  assert.equal((await f.run(call(), "D".repeat(43), both)).status, 401);
+  assert.equal((await f.run(call(), token, `${hash},invalid`)).status, 503);
+  assert.equal((await f.run(call(), token, `${both},${hash}`)).status, 503);
+  assert.equal((await f.run(call(), token, cloudHash)).status, 401);
+  assert.equal((await f.run(call(), cloud, cloudHash)).status, 200);
+  assert.deepEqual(f.reads, ["count", "count", "count"]);
+});

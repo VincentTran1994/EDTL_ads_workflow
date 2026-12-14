@@ -51,12 +51,17 @@ export async function handleCampaignRead(
   expectedHash: string,
   reader: CampaignReader,
 ): Promise<{ status: number; body: unknown }> {
-  // No preview bypass. A read credential is independent of all intake credentials.
-  if (!/^[a-f0-9]{64}$/.test(expectedHash)) return { status: 503, body: { error: "Read connection not configured" } };
-  if (!credential || !/^[A-Za-z0-9_-]{43,128}$/.test(credential)
-      || !timingSafeEqual(createHash("sha256").update(credential).digest(), Buffer.from(expectedHash, "hex"))) {
+  // The existing single digest remains valid. One additional digest supports a
+  // separate cloud reader without copying or revoking the original reader.
+  if (!/^[a-f0-9]{64}(?:,[a-f0-9]{64})?$/.test(expectedHash)) {
+    return { status: 503, body: { error: "Read connection not configured" } };
+  }
+  if (!credential || !/^[A-Za-z0-9_-]{43,128}$/.test(credential)) {
     return { status: 401, body: { error: "Unauthorized" } };
   }
+  const actual = createHash("sha256").update(credential).digest();
+  const matches = expectedHash.split(",").map((hash) => timingSafeEqual(actual, Buffer.from(hash, "hex")));
+  if (!matches.includes(true)) return { status: 401, body: { error: "Unauthorized" } };
   if (method !== "POST") return { status: 405, body: { error: "Use POST" } };
   if (Buffer.byteLength(raw, "utf8") > 4096) return { status: 413, body: { error: "Request too large" } };
 

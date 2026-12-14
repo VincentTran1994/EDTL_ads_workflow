@@ -241,3 +241,43 @@ jobs:
           gcloud functions describe campaignPhoto --gen2 --project edtl-ads --region us-central1 --format=json |
             jq -e '.state == "ACTIVE" and .serviceConfig.environmentVariables.SOCIAL_PHOTO_LIVE_ENABLED == "false"' >/dev/null
 
+
+  release-status:
+    if: ${{ !cancelled() && github.repository == 'VincentTran1994/EDTL_ads_workflow' && github.ref == 'refs/heads/main' }}
+    needs: [verify-merge, validate, private-drafts, hosting, photo-backend]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions: {}
+    env:
+      MERGE: ${{ needs.verify-merge.result }}
+      VALIDATION: ${{ needs.validate.result }}
+      DRAFTS: ${{ needs.private-drafts.result }}
+      HOSTING: ${{ needs.hosting.result }}
+      FACEBOOK: ${{ needs.photo-backend.result }}
+      DRAFTS_ENABLED: ${{ vars.EDTL_ADS_PRIVATE_DRAFT_DEPLOY_ENABLED }}
+      HOSTING_ENABLED: ${{ vars.EDTL_ADS_HOSTING_DEPLOY_ENABLED }}
+    steps:
+      - name: Distinguish validation from an actual release
+        run: |
+          set -euo pipefail
+          {
+            echo '### EDTL Ads production release'
+            printf '| Step | Result |\n|---|---|\n'
+            printf '| Merged PR | %s |\n| Validation | %s |\n| Private drafts and rules | %s |\n| Live Hosting | %s |\n| Separate Facebook backend | %s |\n' \
+              "$MERGE" "$VALIDATION" "$DRAFTS" "$HOSTING" "$FACEBOOK"
+            echo
+            if [[ "$DRAFTS_ENABLED" != true ]]; then
+              echo 'Private draft deploy is not enabled. Complete the keyless setup, then set EDTL_ADS_PRIVATE_DRAFT_DEPLOY_ENABLED=true.'
+            fi
+            if [[ "$HOSTING_ENABLED" != true ]]; then
+              echo 'Hosting deploy is not enabled. Complete the keyless setup, then set EDTL_ADS_HOSTING_DEPLOY_ENABLED=true.'
+            fi
+            echo 'Skipping Facebook is intentional while it is on hold. This workflow never publishes a post.'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$MERGE" == success && "$VALIDATION" == success && "$DRAFTS" == success && "$HOSTING" == success ]] \
+            && [[ "$FACEBOOK" == success || "$FACEBOOK" == skipped ]]; then
+            echo 'Private draft endpoint, Firestore rules, and live dashboard deployed.'
+          else
+            echo '::error::EDTL Ads production release incomplete. See the job summary for the missing or failed deployment.'
+            exit 1
+          fi

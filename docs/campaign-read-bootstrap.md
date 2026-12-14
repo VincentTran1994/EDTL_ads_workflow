@@ -29,7 +29,6 @@ Merging this workflow does not deploy anything.
    - `EDTL_GOOGLE_WIF_PROVIDER` — provider resource name.
    - `EDTL_GOOGLE_DEPLOY_SERVICE_ACCOUNT` — dedicated keyless deploy account.
    - `EDTL_CAMPAIGN_READ_RUNTIME_ACCOUNT` — dedicated read-only runtime account.
-   - `EDTL_FIREBASE_CLI_VERSION` — an exact, reviewed Firebase CLI version.
    - `EDTL_CAMPAIGN_READ_BOOTSTRAP_ENABLED` — set `true` only before the run.
 
    Set the environment secret `EDTL_CAMPAIGN_READ_SMOKE_TOKEN`.
@@ -39,10 +38,26 @@ Merging this workflow does not deploy anything.
 After the workflow is on `main`, open
 [GitHub Actions](https://github.com/VincentTran1994/EDTL_ads_workflow/actions/workflows/campaign-read-bootstrap.yml),
 choose **Run workflow**, leave the branch on **main**, and check the explicit
-production confirmation. The job checks that the endpoint rejects anonymous
-calls and that an authenticated read returns a live draft count. It does not
-print the count or token. This smoke test is not proof that the Dot can call the
-connector yet.
+production confirmation. Choose `deploy_private` for the first run. This deploys
+as a second-generation function with the dedicated runtime and checks its deployed
+configuration. It does not change who can invoke the service.
+
+For the first deployment, the project owner must then grant `Cloud Run Invoker`
+to `allUsers` **on the Cloud Run service backing `campaignRead` only**, after
+verifying the service's name, region, and dedicated runtime in the console.
+Never grant the invoker role project-wide. This makes the transport reachable;
+the application still requires its dedicated token. If policy blocks the binding,
+stop rather than changing project policy. The GitHub deploy identity is not given
+permission to change service invocation access.
+
+Dispatch again with `operation: smoke`. That job has no Google deploy credentials.
+It requires app-level HTTP 401 for anonymous requests and an authenticated draft
+count, and it does not print either the count or credential. This smoke test is
+not proof that the Dot can call the connector yet.
+
+The direct Google Cloud deployment avoids the Firebase CLI's preflight requirement
+for `actAs` on the default App Engine account. Do not grant GitHub access to that
+account.
 
 Once verified, set `EDTL_CAMPAIGN_READ_BOOTSTRAP_ENABLED` back to `false`, remove
 the smoke token, and revoke the bootstrap-only workload identity binding.

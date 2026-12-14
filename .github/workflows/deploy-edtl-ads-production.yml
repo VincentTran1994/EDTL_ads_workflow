@@ -22,7 +22,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Require a reviewed merge commit on main
+      - name: Require a merged PR on main
         run: |
           set -euo pipefail
           gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" |
@@ -145,5 +145,9 @@ jobs:
             --update-env-vars SOCIAL_PHOTO_LIVE_ENABLED=false
           gcloud functions describe campaignPhoto --gen2 --project edtl-ads --region us-central1 --format=json |
             jq -e '.state == "ACTIVE" and .serviceConfig.environmentVariables.SOCIAL_PHOTO_LIVE_ENABLED == "false"' >/dev/null
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: ${{ vars.EDTL_ADS_PHOTO_WIF_PROVIDER }}
+          service_account: campaign-photo-deployer@edtl-ads.iam.gserviceaccount.com
       - name: Deploy reviewed Firestore rules only
         run: '"$RUNNER_TEMP/firebase-cli/node_modules/.bin/firebase" deploy --only firestore:rules --project edtl-ads --non-interactive'

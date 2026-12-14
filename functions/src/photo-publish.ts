@@ -31,7 +31,7 @@ const reply = (status: number, body: object) => ({ status, body });
 const err = (status: number, error: string) => reply(status, { error });
 const view = ({ id, digest, status, postId }: PhotoDraft) => ({ id, digest, status, ...(postId ? { postId } : {}) });
 
-function picture(raw: unknown, type: unknown) {
+export function validatePhoto(raw: unknown, type: unknown) {
   if (typeof raw !== "string" || raw.length > Math.ceil(MAX_IMAGE / 3) * 4 ||
       !/^[A-Za-z0-9+/]+={0,2}$/.test(raw)) return null;
   const bytes = Buffer.from(raw, "base64");
@@ -76,7 +76,7 @@ export async function handlePhotoPublish(req: Input, rt: Runtime) {
     }
     if (Object.keys(body).some(k => !["id", "caption", "imageBase64", "imageType"].includes(k))) return err(400, "Unknown draft field.");
     if (typeof body.caption !== "string" || !body.caption.trim() || body.caption.length > 2200) return err(400, "Invalid caption.");
-    const bytes = picture(body.imageBase64, body.imageType);
+    const bytes = validatePhoto(body.imageBase64, body.imageType);
     if (!bytes) return err(400, "Provide a PNG or JPEG up to 512 KiB.");
     const draft: PhotoDraft = {
       id: body.id, caption: body.caption, pageId: rt.pageId, imageType: body.imageType as PhotoImageType,

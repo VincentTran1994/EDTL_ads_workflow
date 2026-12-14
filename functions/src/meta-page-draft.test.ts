@@ -1,0 +1,123 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createHash, createHmac } from "node:crypto";
+import { handleMetaPageDraft, metaPageDraftApprovalMessage, sendUnpublishedMetaPhoto, type MetaPageDraftResult } from "./meta-page-draft.ts";
+import type { PrivatePhotoDraft } from "./private-photo-draft.ts";
+
+const id = "3f605fcc-751e-4a9a-a83e-9f4439b363ff";
+const pageId = "123456789";
+const now = 2_000_000_000_000;
+const expires = now + 1000;
+const key = "a".repeat(64);
+const imageBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+b6a0AAAAASUVORK5CYII=";
+const imageType = "image/png";
+const hash = (x: string | Buffer) => createHash("sha256").update(x).digest("hex");
+function setup(caption = "Sevenfold dashboard demo") {
+  const digest = hash(JSON.stringify(["edtl:private-photo:v1", id, caption, imageType, hash(Buffer.from(imageBase64, "base64"))]));
+  const draft: PrivatePhotoDraft = { id, digest, caption, imageBase64, imageType, createdAt: now, status: "private_draft" };
+  const approval = (dest: string, end: number) => end + "." + createHmac("sha256", Buffer.from(key, "hex"))
+    .update(metaPageDraftApprovalMessage(id, digest, dest, end)).digest("hex");
+  const req = { method: "POST", path: "/handoff", raw: JSON.stringify({ id, digest }), approval: approval(pageId, expires) };
+  let sent = 0, claims = 0, saved: { status: "sending" } | MetaPageDraftResult | undefined;
+  const rt = {
+    pageId, enabled: true, approvalKey: key, now: () => now,
+    load: async () => draft,
+    claim: async () => {
+      if (saved) return { claimed: false as const, existing: saved };
+      claims++;
+      saved = { status: "sending" };
+      return { claimed: true as const };
+    },
+    finish: async (_id: string, result: MetaPageDraftResult) => { saved = result; },
+    send: async () => { sent++; return { status: "unpublished_post" as const, mediaId: "123456", postId: pageId + "_678901" }; },
+  };
+  return { rt, req, draft, approval, counts: () => [claims, sent] };
+}
+const yes = (body: object) => new Response(JSON.stringify(body), { status: 200 });
+const bodyStatus = (r: Awaited<ReturnType<typeof handleMetaPageDraft>>) => "status" in r.body ? r.body.status : undefined;
+const url = (path: string) => "https://graph.facebook.com/v27.0" + path;
+
+test("disabled, unsigned, expired, wrong Page and publish routes never claim a draft", async () => {
+  const { rt, req, counts, approval } = setup();
+  assert.equal((await handleMetaPageDraft(req, { ...rt, enabled: false })).status, 503);
+  assert.equal((await handleMetaPageDraft({ ...req, path: "/publish" }, rt)).status, 404);
+  assert.equal((await handleMetaPageDraft({ ...req, approval: undefined }, rt)).status, 403);
+  assert.equal((await handleMetaPageDraft({ ...req, approval: approval(pageId, now) }, rt)).status, 403);
+  assert.equal((await handleMetaPageDraft({ ...req, approval: approval("987654321", expires) }, rt)).status, 403);
+  assert.deepEqual(counts(), [0, 0]);
+});
+
+test("known private review copy and edited contents cannot leave EDTL", async () => {
+  const x = setup("PRIVATE REVIEW ONLY — offer not active");
+  assert.equal((await handleMetaPageDraft(x.req, x.rt)).status, 409);
+  const y = setup();
+  y.draft.caption = "Altered after approval";
+  assert.equal((await handleMetaPageDraft(y.req, y.rt)).status, 409);
+  assert.deepEqual(y.counts(), [0, 0]);
+});
+
+test("claim once and never resend the same approved draft", async () => {
+  const { req, rt, counts } = setup();
+  assert.equal(bodyStatus(await handleMetaPageDraft(req, rt)), "unpublished_post");
+  assert.equal(bodyStatus(await handleMetaPageDraft(req, rt)), "unpublished_post");
+  assert.deepEqual(counts(), [1, 1]);
+});
+
+test("uncertain result is held for manual review with no automatic second try", async () => {
+  const { req, rt, counts } = setup();
+  const uncertain = { ...rt, send: async () => { throw new Error("timeout"); } };
+  assert.equal(bodyStatus(await handleMetaPageDraft(req, uncertain)), "needs_review");
+  assert.equal(bodyStatus(await handleMetaPageDraft(req, rt)), "needs_review");
+  assert.deepEqual(counts(), [1, 0]);
+});
+
+test("the only Meta write explicitly uses an unpublished photo draft", async () => {
+  const { draft } = setup();
+  const requests: Array<[string, string | undefined]> = [];
+  const fetchStub: typeof fetch = async (input, init) => {
+    requests.push([String(input), init?.method]);
+    assert.equal(init?.redirect, "error");
+    assert.equal((init?.headers as Record<string, string>).Authorization, "Bearer test-token");
+    if (requests.length === 1) return yes({ id: pageId });
+    if (requests.length === 2) {
+      const data = init?.body as FormData;
+      assert.equal(data.get("published"), "false");
+      assert.equal(data.get("unpublished_content_type"), "DRAFT");
+      assert.equal(data.get("caption"), draft.caption);
+      assert.equal((data.get("source") as File).type, "image/png");
+      assert.equal(data.has("scheduled_publish_time"), false);
+      return yes({ id: "123456", post_id: pageId + "_678901" });
+    }
+    return yes({ id: pageId + "_678901", is_published: false });
+  };
+  const result = await sendUnpublishedMetaPhoto(draft, pageId, "v27.0", "test-token", fetchStub);
+  assert.equal(result.status, "unpublished_post");
+  assert.deepEqual(requests, [[url("/me?fields=id"), "GET"], [url("/" + pageId + "/photos"), "POST"],
+    [url("/" + pageId + "_678901?fields=id,is_published"), "GET"]]);
+});
+
+test("a photo ID alone is not reported as a Page post; wrong Page gets no upload", async () => {
+  const { draft } = setup();
+  let calls = 0;
+  const good: typeof fetch = async () => yes(++calls === 1 ? { id: pageId } : { id: "123456" });
+  assert.deepEqual(await sendUnpublishedMetaPhoto(draft, pageId, "v27.0", "test-token", good),
+    { status: "unpublished_media", mediaId: "123456" });
+  assert.equal(calls, 2);
+  calls = 0;
+  const wrong: typeof fetch = async () => { calls++; return yes({ id: "987654321" }); };
+  await assert.rejects(sendUnpublishedMetaPhoto(draft, pageId, "v27.0", "test-token", wrong));
+  assert.equal(calls, 1);
+});
+
+test("provider status that is not demonstrably unpublished needs review", async () => {
+  const { draft } = setup();
+  let calls = 0;
+  const fetchStub: typeof fetch = async () => {
+    calls++;
+    if (calls === 1) return yes({ id: pageId });
+    if (calls === 2) return yes({ id: "123456", post_id: pageId + "_678901" });
+    return yes({ id: pageId + "_678901", is_published: true });
+  };
+  assert.deepEqual(await sendUnpublishedMetaPhoto(draft, pageId, "v27.0", "test-token", fetchStub),
+    { status: "needs_review", mediaId: "123456", postId: pageId + "_678901" });
+});

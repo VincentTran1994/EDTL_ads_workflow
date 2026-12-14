@@ -176,3 +176,68 @@ export const campaignPhotoDraft = onRequest({
     res.status(500).json({ error: "Draft could not be confirmed. Check the dashboard before retrying." });
   }
 });
+
+import { handleMetaPageDraft, sendUnpublishedMetaPhoto, type MetaPageDraftResult } from "./meta-page-draft.ts";
+import type { PrivatePhotoDraft } from "./private-photo-draft.ts";
+const metaPageDraftToken = defineSecret("META_PAGE_DRAFT_ACCESS_TOKEN");
+const metaPageDraftApproval = defineSecret("META_PAGE_DRAFT_APPROVAL_KEY");
+const metaPageDraftId = defineString("META_PAGE_DRAFT_PAGE_ID", { default: "" });
+const metaPageDraftVersion = defineString("META_PAGE_DRAFT_GRAPH_VERSION", { default: "" });
+const metaPageDraftEnabled = defineString("META_PAGE_DRAFT_ENABLED", { default: "false" });
+/** Unpublished-only handoff; separate from both private staging and public publishing. */
+export const campaignMetaDraft = onRequest({
+  region: "us-central1",
+  invoker: "public",
+  serviceAccount: "campaign-meta-draft-runtime@edtl-ads.iam.gserviceaccount.com",
+  secrets: [metaPageDraftToken, metaPageDraftApproval],
+  maxInstances: 2,
+  timeoutSeconds: 35,
+  cors: false,
+}, async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  try {
+    const db = getFirestore();
+    const transfers = db.collection("privatePhotoMetaTransfers");
+    const enabled = metaPageDraftEnabled.value() === "true" &&
+      (await db.collection("settings").doc("main").get()).data()?.killSwitch === false;
+    const result = await handleMetaPageDraft({
+      method: req.method, path: req.path, raw: req.rawBody?.toString("utf8") ?? "",
+      approval: req.get("x-edtl-meta-draft-approval"),
+    }, {
+      pageId: metaPageDraftId.value(),
+      enabled,
+      approvalKey: metaPageDraftApproval.value(),
+      now: Date.now,
+      async load(id) {
+        return (await db.collection("privatePhotoDrafts").doc(id).get()).data() as PrivatePhotoDraft | undefined ?? null;
+      },
+      claim(id, digest) {
+        return db.runTransaction(async tx => {
+          const ref = transfers.doc(id);
+          const previous = (await tx.get(ref)).data() as ({ status: "sending" } | MetaPageDraftResult) | undefined;
+          if (previous) {
+            const existing = {
+              status: previous.status,
+              ...("mediaId" in previous && previous.mediaId ? { mediaId: previous.mediaId } : {}),
+              ...("postId" in previous && previous.postId ? { postId: previous.postId } : {}),
+            } as { status: "sending" } | MetaPageDraftResult;
+            return { claimed: false as const, existing };
+          }
+          if ((await tx.get(db.collection("settings").doc("main"))).data()?.killSwitch !== false) {
+            throw new Error("The kill switch is engaged.");
+          }
+          tx.create(ref, { id, digest, status: "sending", startedAt: Date.now() });
+          return { claimed: true as const };
+        });
+      },
+      async finish(id, details) {
+        await transfers.doc(id).update({ ...details, completedAt: Date.now() });
+      },
+      send: draft => sendUnpublishedMetaPhoto(draft, metaPageDraftId.value(),
+        metaPageDraftVersion.value(), metaPageDraftToken.value()),
+    });
+    res.status(result.status).json(result.body);
+  } catch {
+    res.status(500).json({ error: "Meta draft handoff could not be confirmed. Check Meta before retrying." });
+  }
+});

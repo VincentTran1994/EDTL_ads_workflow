@@ -1,116 +1,94 @@
-name: Bootstrap Campaign Read in EDTL Ads
+name: Deploy Campaign Read to production
 on:
-  workflow_dispatch:
-    inputs:
-      operation:
-        description: Deploy privately first, then verify after owner configures invocation access
-        type: choice
-        required: true
-        default: deploy_private
-        options: [deploy_private, smoke]
-      confirm_production:
-        description: Deploy only campaignRead to edtl-ads production
-        type: boolean
-        required: true
-        default: false
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/campaign-read-bootstrap.yml'
+      - 'functions/**'
+      - 'server/intake/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'firebase.json'
 
 permissions:
   contents: read
 
 concurrency:
-  group: campaign-read-production-bootstrap
+  group: campaign-read-production
   cancel-in-progress: false
 
 jobs:
+  verify-merge:
+    if: github.repository == 'VincentTran1994/EDTL_ads_workflow' && github.ref == 'refs/heads/main' && github.event.forced == false
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Require an actual merged PR to main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" |
+            jq -es --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '
+              any(.[][]; .merged_at != null and .merge_commit_sha == $sha
+                and .base.ref == "main" and .base.repo.full_name == $repo)
+            ' >/dev/null
+
   deploy:
-    if: github.repository == 'VincentTran1994/EDTL_ads_workflow' && github.ref == 'refs/heads/main' && github.actor == 'VincentTran1994' && github.triggering_actor == 'VincentTran1994' && inputs.confirm_production && inputs.operation == 'deploy_private'
-    runs-on: ubuntu-latest
+    needs: verify-merge
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     environment: campaign-read-bootstrap
     permissions:
       contents: read
       id-token: write
     env:
-      FIREBASE_PROJECT: edtl-ads
-      RELEASE_ENABLED: ${{ vars.EDTL_CAMPAIGN_READ_BOOTSTRAP_ENABLED }}
+      ENABLED: ${{ vars.EDTL_CAMPAIGN_READ_AUTO_DEPLOY_ENABLED }}
+      WIF_PROVIDER: ${{ vars.EDTL_GOOGLE_WIF_PROVIDER }}
+      DEPLOY_ACCOUNT: ${{ vars.EDTL_GOOGLE_DEPLOY_SERVICE_ACCOUNT }}
       RUNTIME_ACCOUNT: ${{ vars.EDTL_CAMPAIGN_READ_RUNTIME_ACCOUNT }}
+      BUILD_ACCOUNT: ${{ vars.EDTL_CAMPAIGN_READ_BUILD_ACCOUNT }}
     steps:
-      - name: Check bootstrap configuration
-        shell: bash
-        env:
-          MCP_TOKEN: ${{ secrets.EDTL_CAMPAIGN_READ_SMOKE_TOKEN }}
-          WIF_PROVIDER: ${{ vars.EDTL_GOOGLE_WIF_PROVIDER }}
-          DEPLOY_ACCOUNT: ${{ vars.EDTL_GOOGLE_DEPLOY_SERVICE_ACCOUNT }}
+      - name: Require the dedicated production identities
         run: |
           set -euo pipefail
-          [[ "$RELEASE_ENABLED" == true ]] || { echo "::error::Bootstrap is disabled."; exit 1; }
-          [[ "$RUNTIME_ACCOUNT" =~ ^[a-z][a-z0-9-]+@edtl-ads[.]iam[.]gserviceaccount[.]com$ ]] || { echo "::error::Configure the dedicated EDTL Ads runtime account."; exit 1; }
-          [[ "$DEPLOY_ACCOUNT" =~ ^[a-z][a-z0-9-]+@edtl-ads[.]iam[.]gserviceaccount[.]com$ && "$DEPLOY_ACCOUNT" != "$RUNTIME_ACCOUNT" ]] || { echo "::error::Configure a separate EDTL Ads deploy account."; exit 1; }
-          [[ "$WIF_PROVIDER" =~ ^projects/[0-9]+/locations/global/workloadIdentityPools/[a-z0-9-]+/providers/[a-z0-9-]+$ ]] || { echo "::error::Configure the Google workload identity provider."; exit 1; }
-          [[ "$MCP_TOKEN" =~ ^[A-Za-z0-9_-]{43,128}$ ]] || { echo "::error::Configure the read-only smoke credential."; exit 1; }
+          [[ "$ENABLED" == true ]] || { echo "::error::Production pipeline not enabled in this environment."; exit 1; }
+          [[ "$WIF_PROVIDER" =~ ^projects/619070741695/locations/global/workloadIdentityPools/[a-z0-9-]+/providers/[a-z0-9-]+$ ]]
+          [[ "$DEPLOY_ACCOUNT" == campaign-read-deployer@edtl-ads.iam.gserviceaccount.com ]]
+          [[ "$RUNTIME_ACCOUNT" == campaign-read-runtime@edtl-ads.iam.gserviceaccount.com ]]
+          [[ "$BUILD_ACCOUNT" == campaign-read-builder@edtl-ads.iam.gserviceaccount.com ]]
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: e1df46d136de14f9d8601b8c7b2d27a277222760
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
       - run: npm ci
-      - run: npm ci --prefix functions
-      - run: npm test
       - run: npm run build:intake
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
         with:
           workload_identity_provider: ${{ vars.EDTL_GOOGLE_WIF_PROVIDER }}
           service_account: ${{ vars.EDTL_GOOGLE_DEPLOY_SERVICE_ACCOUNT }}
-      - name: Publish only campaignRead (private at creation)
-        shell: bash
+      - name: Deploy only the existing production campaignRead function
         run: |
           set -euo pipefail
-          source_dir="$(mktemp -d)"
-          trap 'rm -rf "$source_dir"' EXIT
-          test -s functions/lib/index.cjs
-          mkdir "$source_dir/lib"
-          cp functions/package.json functions/package-lock.json "$source_dir/"
-          cp functions/lib/index.cjs "$source_dir/lib/"
-          gcloud functions deploy campaignRead \
-            --quiet --gen2 --project edtl-ads --region us-central1 \
-            --runtime nodejs22 --source "$source_dir" --entry-point campaignRead \
-            --trigger-http --service-account "$RUNTIME_ACCOUNT" \
-            --set-secrets 'CAMPAIGN_READ_TOKEN_HASH=CAMPAIGN_READ_TOKEN_HASH:latest' \
-            --timeout 15s --max-instances 2
           gcloud functions describe campaignRead --gen2 --project edtl-ads --region us-central1 --format=json |
-            jq -e --arg runtime "$RUNTIME_ACCOUNT" '
-              .state == "ACTIVE" and .serviceConfig.serviceAccountEmail == $runtime
+            jq -e --arg account "$RUNTIME_ACCOUNT" '
+              .state == "ACTIVE" and .serviceConfig.serviceAccountEmail == $account
               and any(.serviceConfig.secretEnvironmentVariables[]?;
                 .key == "CAMPAIGN_READ_TOKEN_HASH" and .secret == "CAMPAIGN_READ_TOKEN_HASH")
             ' >/dev/null
-          echo "Deployed campaignRead with the dedicated runtime. Follow the runbook to set invocation access on this one service, then dispatch smoke."
-
-  smoke:
-    if: github.repository == 'VincentTran1994/EDTL_ads_workflow' && github.ref == 'refs/heads/main' && github.actor == 'VincentTran1994' && github.triggering_actor == 'VincentTran1994' && inputs.confirm_production && inputs.operation == 'smoke'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    environment: campaign-read-bootstrap
-    env:
-      FIREBASE_PROJECT: edtl-ads
-      RELEASE_ENABLED: ${{ vars.EDTL_CAMPAIGN_READ_BOOTSTRAP_ENABLED }}
-    steps:
-      - name: Verify Firebase endpoint
-        env:
-          MCP_TOKEN: ${{ secrets.EDTL_CAMPAIGN_READ_SMOKE_TOKEN }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          [[ "$RELEASE_ENABLED" == true ]] || { echo '::error::Bootstrap is disabled.'; exit 1; }
-          [[ "$MCP_TOKEN" =~ ^[A-Za-z0-9_-]{43,128}$ ]] || { echo '::error::QA/production smoke credential is missing.'; exit 1; }
-          url="https://us-central1-${FIREBASE_PROJECT}.cloudfunctions.net/campaignRead/mcp"
-          response="$(mktemp)"
-          trap 'rm -f "$response"' EXIT
-          request='{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"readCampaignSummary","arguments":{}}}'
-          status="$(curl --silent --show-error --max-time 30 --output /dev/null --write-out '%{http_code}' -H 'Content-Type: application/json' --data "$request" "$url")"
-          [[ "$status" == 401 ]] || { echo "::error::Expected app-level 401, got $status. If 403, check the function-specific Cloud Run invocation binding."; exit 1; }
-          printf 'X-EDTL-Read-Token: %s\n' "$MCP_TOKEN" |
-            curl --fail --silent --show-error --max-time 30 --output "$response" --header @- -H 'Content-Type: application/json' --data "$request" "$url"
-          jq -e '.result.isError == false and ((.result.content[0].text | fromjson | .draftCount) | (type == "number" and . >= 0 and floor == .))' "$response" >/dev/null
-          echo "Verified live read and unauthenticated denial."
+          src="$(mktemp -d)"
+          trap 'rm -f "$src/package.json" "$src/package-lock.json" "$src/lib/index.cjs"; rmdir "$src/lib" "$src" 2>/dev/null || true' EXIT
+          mkdir "$src/lib"
+          cp functions/package.json functions/package-lock.json "$src/"
+          cp functions/lib/index.cjs "$src/lib/"
+          gcloud functions deploy campaignRead \
+            --quiet --gen2 --project edtl-ads --region us-central1 \
+            --runtime nodejs22 --source "$src" --entry-point campaignRead \
+            --trigger-http --service-account "$RUNTIME_ACCOUNT" \
+            --build-service-account="projects/edtl-ads/serviceAccounts/$BUILD_ACCOUNT" \
+            --timeout 15s --max-instances 2

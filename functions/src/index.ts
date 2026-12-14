@@ -1,10 +1,15 @@
 import { onRequest } from "firebase-functions/v2/https";
-import { defineSecret } from "firebase-functions/params";
+import { defineSecret, defineString } from "firebase-functions/params";
 import { getApps, initializeApp } from "firebase-admin/app";
-import { getFirestore } from "firebase-admin/firestore";
+import { FieldPath, getFirestore } from "firebase-admin/firestore";
 import { FirestoreIntakeStore } from "../../server/intake/firestore-store.ts";
 import { handleIntake, INTAKE_PATH, MAX_BODY_BYTES } from "../../server/intake/handler.ts";
 import { handleCampaignMcp } from "./mcp.ts";
+
+import { handleCampaignRead } from "./campaign-read.ts";
+
+const campaignReadTokenHash = defineSecret("CAMPAIGN_READ_TOKEN_HASH");
+const campaignReadServiceAccount = defineString("CAMPAIGN_READ_SERVICE_ACCOUNT");
 
 const intakeTokenHashes = defineSecret("INTAKE_TOKEN_HASHES");
 if (!getApps().length) initializeApp();
@@ -58,3 +63,36 @@ export const campaignIntake = onRequest({
   }
 });
 
+
+// Separate deployment, credential and read-only runtime identity. No dashboard session.
+export const campaignRead = onRequest({
+  region: "us-central1",
+  invoker: "public",
+  serviceAccount: campaignReadServiceAccount,
+  secrets: [campaignReadTokenHash],
+  maxInstances: 2,
+  timeoutSeconds: 15,
+  cors: false,
+}, async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  if (req.path !== "/" && req.path !== "/mcp") {
+    res.status(404).end();
+    return;
+  }
+  const campaigns = () => getFirestore().collection("campaignBriefs");
+  const outcome = await handleCampaignRead(req.method, req.get("x-edtl-read-token"),
+    req.rawBody?.toString("utf8") ?? "", campaignReadTokenHash.value(), {
+      async countDrafts() {
+        return (await campaigns().where("status", "==", "draft").count().get()).data().count;
+      },
+      async getStatus(id) {
+        const snap = await campaigns().where(FieldPath.documentId(), "==", id)
+          .select("status", "approvals.campaign", "updatedAt", "brief.audience", "brief.objective", "brief.products",
+            "brief.campaignDate", "brief.cta.type", "brief.geo.region", "brief.geo.zip",
+            "brief.geo.radiusMiles", "brief.geo.venueTypes").limit(1).get();
+        return snap.docs[0]?.data() ?? null;
+      },
+    });
+  if (outcome.body === null) res.status(outcome.status).end();
+  else res.status(outcome.status).json(outcome.body);
+});

@@ -34,6 +34,12 @@ service cloud.firestore {
         && request.resource.data.audit.size() > resource.data.audit.size();
     }
 
+    // Organic photo drafts and dispatch state are server-owned.
+    match /socialPhotoDrafts/{id} {
+      allow read: if isOwner();
+      allow write: if false;
+    }
+
     // intakeKeys and intakeRate: no client access (default deny).
   }
 }

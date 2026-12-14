@@ -35,9 +35,105 @@ jobs:
     needs: verify-merge
     uses: ./.github/workflows/validate-mcp.yml
 
-  hosting:
-    if: vars.EDTL_ADS_HOSTING_DEPLOY_ENABLED == 'true'
+  private-drafts:
+    if: vars.EDTL_ADS_PRIVATE_DRAFT_DEPLOY_ENABLED == 'true'
     needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: edtl-ads-private-drafts-production
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      WIF_PROVIDER: ${{ vars.EDTL_ADS_PRIVATE_DRAFT_WIF_PROVIDER }}
+      DRAFT_SECRET_VERSION: ${{ vars.EDTL_ADS_PRIVATE_DRAFT_SECRET_VERSION }}
+      RUNTIME: campaign-photo-draft-runtime@edtl-ads.iam.gserviceaccount.com
+      BUILDER: campaign-photo-draft-builder@edtl-ads.iam.gserviceaccount.com
+    steps:
+      - name: Require a scoped provider and pinned secret version
+        run: |
+          set -euo pipefail
+          [[ "$WIF_PROVIDER" =~ ^projects/619070741695/locations/global/workloadIdentityPools/[a-z0-9-]+/providers/[a-z0-9-]+$ ]]
+          [[ "$DRAFT_SECRET_VERSION" =~ ^[1-9][0-9]*$ ]]
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Build the exact merged draft function
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run build:intake
+          npm install --prefix "$RUNNER_TEMP/firebase-cli" --no-fund --no-audit firebase-tools@14.22.0
+      - name: Refuse to release a superseded commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: ${{ vars.EDTL_ADS_PRIVATE_DRAFT_WIF_PROVIDER }}
+          service_account: campaign-photo-draft-deployer@edtl-ads.iam.gserviceaccount.com
+      - name: Deploy only the private draft function
+        run: |
+          set -euo pipefail
+          src="$(mktemp -d)"
+          mkdir "$src/lib"
+          cp functions/package.json functions/package-lock.json "$src/"
+          cp functions/lib/index.cjs "$src/lib/"
+          invoker=()
+          if gcloud functions describe campaignPhotoDraft --gen2 --project edtl-ads --region us-central1 --format=json >"$RUNNER_TEMP/draft-target.json" 2>"$RUNNER_TEMP/draft-describe.err"; then
+            jq -e --arg runtime "$RUNTIME" '
+              .state == "ACTIVE" and .serviceConfig.serviceAccountEmail == $runtime
+              and .buildConfig.entryPoint == "campaignPhotoDraft"
+              and all(.serviceConfig.secretEnvironmentVariables[]?;
+                .key == "PRIVATE_PHOTO_DRAFT_TOKEN_HASH" and .secret == "PRIVATE_PHOTO_DRAFT_TOKEN_HASH")
+            ' "$RUNNER_TEMP/draft-target.json" >/dev/null
+          elif grep -Eiq 'NOT_FOUND|ResponseError: status=\[404\]' "$RUNNER_TEMP/draft-describe.err"; then
+            # Open only this HTTPS route on first deploy. The function requires
+            # its dedicated draft token before parsing any request or writing.
+            invoker+=(--allow-unauthenticated)
+          else
+            cat "$RUNNER_TEMP/draft-describe.err" >&2
+            exit 1
+          fi
+          gcloud functions deploy campaignPhotoDraft \
+            --quiet --gen2 --project edtl-ads --region us-central1 \
+            --runtime nodejs22 --source "$src" --entry-point campaignPhotoDraft --trigger-http \
+            --run-service-account "$RUNTIME" \
+            --build-service-account="projects/edtl-ads/serviceAccounts/$BUILDER" \
+            --timeout 15s --max-instances 2 \
+            --update-secrets "PRIVATE_PHOTO_DRAFT_TOKEN_HASH=PRIVATE_PHOTO_DRAFT_TOKEN_HASH:$DRAFT_SECRET_VERSION" \
+            "${invoker[@]}"
+      - name: Verify that anonymous staging is rejected
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if status="$(curl -sS --max-time 10 -o "$RUNNER_TEMP/draft-auth.json" -w '%{http_code}' \
+              -X POST -H 'Content-Type: application/json' --data '{}' \
+              https://us-central1-edtl-ads.cloudfunctions.net/campaignPhotoDraft/draft)" \
+              && [[ "$status" == 401 ]] \
+              && jq -e '.error == "Draft access denied."' "$RUNNER_TEMP/draft-auth.json" >/dev/null; then
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "Private draft authentication could not be verified; not releasing rules or Hosting." >&2
+          exit 1
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: ${{ vars.EDTL_ADS_PRIVATE_DRAFT_WIF_PROVIDER }}
+          service_account: campaign-photo-draft-deployer@edtl-ads.iam.gserviceaccount.com
+      - name: Deploy reviewed Firestore rules only
+        run: '"$RUNNER_TEMP/firebase-cli/node_modules/.bin/firebase" deploy --only firestore:rules --project edtl-ads --non-interactive'
+
+  hosting:
+    if: ${{ !cancelled() && needs.validate.result == 'success' && (needs.private-drafts.result == 'success' || needs.private-drafts.result == 'skipped') && vars.EDTL_ADS_HOSTING_DEPLOY_ENABLED == 'true' }}
+    needs: [validate, private-drafts]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: edtl-ads-hosting-production
@@ -80,7 +176,7 @@ jobs:
 
   photo-backend:
     if: vars.EDTL_ADS_PHOTO_DEPLOY_ENABLED == 'true'
-    needs: validate
+    needs: [validate, private-drafts]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     environment: edtl-ads-photo-production
@@ -102,12 +198,11 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
-      - name: Build the function and prepare the Firebase CLI before authentication
+      - name: Build the separate, disabled Facebook photo function
         run: |
           set -euo pipefail
           npm ci
           npm run build:intake
-          npm install --prefix "$RUNNER_TEMP/firebase-cli" --no-fund --no-audit firebase-tools@14.22.0
       - name: Refuse to release a superseded commit
         env:
           GH_TOKEN: ${{ github.token }}
@@ -145,9 +240,44 @@ jobs:
             --update-env-vars SOCIAL_PHOTO_LIVE_ENABLED=false
           gcloud functions describe campaignPhoto --gen2 --project edtl-ads --region us-central1 --format=json |
             jq -e '.state == "ACTIVE" and .serviceConfig.environmentVariables.SOCIAL_PHOTO_LIVE_ENABLED == "false"' >/dev/null
-      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
-        with:
-          workload_identity_provider: ${{ vars.EDTL_ADS_PHOTO_WIF_PROVIDER }}
-          service_account: campaign-photo-deployer@edtl-ads.iam.gserviceaccount.com
-      - name: Deploy reviewed Firestore rules only
-        run: '"$RUNNER_TEMP/firebase-cli/node_modules/.bin/firebase" deploy --only firestore:rules --project edtl-ads --non-interactive'
+
+
+  release-status:
+    if: ${{ !cancelled() && github.repository == 'VincentTran1994/EDTL_ads_workflow' && github.ref == 'refs/heads/main' }}
+    needs: [verify-merge, validate, private-drafts, hosting, photo-backend]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions: {}
+    env:
+      MERGE: ${{ needs.verify-merge.result }}
+      VALIDATION: ${{ needs.validate.result }}
+      DRAFTS: ${{ needs.private-drafts.result }}
+      HOSTING: ${{ needs.hosting.result }}
+      FACEBOOK: ${{ needs.photo-backend.result }}
+      DRAFTS_ENABLED: ${{ vars.EDTL_ADS_PRIVATE_DRAFT_DEPLOY_ENABLED }}
+      HOSTING_ENABLED: ${{ vars.EDTL_ADS_HOSTING_DEPLOY_ENABLED }}
+    steps:
+      - name: Distinguish validation from an actual release
+        run: |
+          set -euo pipefail
+          {
+            echo '### EDTL Ads production release'
+            printf '| Step | Result |\n|---|---|\n'
+            printf '| Merged PR | %s |\n| Validation | %s |\n| Private drafts and rules | %s |\n| Live Hosting | %s |\n| Separate Facebook backend | %s |\n' \
+              "$MERGE" "$VALIDATION" "$DRAFTS" "$HOSTING" "$FACEBOOK"
+            echo
+            if [[ "$DRAFTS_ENABLED" != true ]]; then
+              echo 'Private draft deploy is not enabled. Complete the keyless setup, then set EDTL_ADS_PRIVATE_DRAFT_DEPLOY_ENABLED=true.'
+            fi
+            if [[ "$HOSTING_ENABLED" != true ]]; then
+              echo 'Hosting deploy is not enabled. Complete the keyless setup, then set EDTL_ADS_HOSTING_DEPLOY_ENABLED=true.'
+            fi
+            echo 'Skipping Facebook is intentional while it is on hold. This workflow never publishes a post.'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$MERGE" == success && "$VALIDATION" == success && "$DRAFTS" == success && "$HOSTING" == success ]] \
+            && [[ "$FACEBOOK" == success || "$FACEBOOK" == skipped ]]; then
+            echo 'Private draft endpoint, Firestore rules, and live dashboard deployed.'
+          else
+            echo '::error::EDTL Ads production release incomplete. See the job summary for the missing or failed deployment.'
+            exit 1
+          fi

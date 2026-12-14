@@ -1,0 +1,92 @@
+import { createHash, timingSafeEqual } from "node:crypto";
+
+const toolName = "readCampaignSummary";
+const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+const briefStatuses = new Set(["draft", "accepted", "changes_requested", "rejected"]);
+const campaignApprovals = new Set(["pending", "approved", "changes_requested", "rejected"]);
+const object = (value: unknown): Record<string, unknown> | null =>
+  value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
+const enumValue = (value: unknown, allowed: Set<string>) =>
+  typeof value === "string" && allowed.has(value) ? value : null;
+const timestamp = (value: unknown) =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= 8.64e15
+    ? new Date(value).toISOString() : null;
+
+export interface CampaignReader {
+  countDrafts(): Promise<number>;
+  getStatus(campaignId: string): Promise<Record<string, unknown> | null>;
+}
+
+export async function handleCampaignRead(
+  method: string,
+  credential: string | undefined,
+  raw: string,
+  expectedHash: string,
+  reader: CampaignReader,
+): Promise<{ status: number; body: unknown }> {
+  // No preview bypass. A read credential is independent of all intake credentials.
+  if (!/^[a-f0-9]{64}$/.test(expectedHash)) return { status: 503, body: { error: "Read connection not configured" } };
+  if (!credential || !/^[A-Za-z0-9_-]{43,128}$/.test(credential)
+      || !timingSafeEqual(createHash("sha256").update(credential).digest(), Buffer.from(expectedHash, "hex"))) {
+    return { status: 401, body: { error: "Unauthorized" } };
+  }
+  if (method !== "POST") return { status: 405, body: { error: "Use POST" } };
+  if (Buffer.byteLength(raw, "utf8") > 4096) return { status: 413, body: { error: "Request too large" } };
+
+  let request: Record<string, unknown> | null;
+  try { request = object(JSON.parse(raw)); } catch { return { status: 400, body: { error: "Invalid JSON" } }; }
+  const rawId = request?.id;
+  const id = typeof rawId === "string" || typeof rawId === "number" ? rawId : null;
+  const rpc = (key: "result" | "error", value: unknown) => ({ status: 200, body: { jsonrpc: "2.0", id, [key]: value } });
+  const ok = (value: unknown) => rpc("result", value);
+  const error = (code: number, message: string) => rpc("error", { code, message });
+  if (!request || request.jsonrpc !== "2.0" || typeof request.method !== "string") return error(-32600, "Invalid request");
+  if (rawId === undefined && request.method === "notifications/initialized") return { status: 202, body: null };
+  if (id === null) return error(-32600, "A request ID is required");
+
+  if (request.method === "initialize") return ok({
+    protocolVersion: "2025-03-26",
+    capabilities: { tools: {} },
+    serverInfo: { name: "edtl-campaign-read", version: "0.1.0" },
+  });
+  if (request.method === "ping") return ok({});
+  if (request.method === "tools/list") return ok({ tools: [{
+    name: toolName,
+    description: "Count EDTL drafts in Firestore and, if given a campaign ID, return its review status only. Does not return marketing copy, customer data, or media URLs.",
+    annotations: { readOnlyHint: true, destructiveHint: false },
+    inputSchema: { type: "object", additionalProperties: false, properties: {
+      campaignId: { type: "string", description: "Optional existing campaign UUID", pattern: uuid.source },
+    } },
+  }] });
+  if (request.method !== "tools/call") return error(-32601, "Method not found");
+  const params = object(request.params);
+  if (!params || params.name !== toolName) return error(-32602, "Unknown tool");
+  const args = params.arguments === undefined ? {} : object(params.arguments);
+  if (!args || Object.keys(args).some((k) => k !== "campaignId")) return error(-32602, "Invalid arguments");
+  const campaignId = args.campaignId;
+  if (campaignId !== undefined && (typeof campaignId !== "string" || !uuid.test(campaignId))) {
+    return error(-32602, "campaignId must be a lowercase UUID");
+  }
+
+  try {
+    const [draftCount, record] = await Promise.all([
+      reader.countDrafts(),
+      typeof campaignId === "string" ? reader.getStatus(campaignId) : Promise.resolve(null),
+    ]);
+    if (!Number.isSafeInteger(draftCount) || draftCount < 0) throw new Error("Invalid count");
+    const data = {
+      draftCount,
+      ...(typeof campaignId === "string" ? {
+        campaign: record ? {
+          id: campaignId,
+          status: enumValue(record.status, briefStatuses),
+          campaignApproval: enumValue(object(record.approvals)?.campaign, campaignApprovals),
+          updatedAt: timestamp(record.updatedAt),
+        } : null,
+      } : {}),
+    };
+    return ok({ content: [{ type: "text", text: JSON.stringify(data) }], isError: false });
+  } catch {
+    return ok({ content: [{ type: "text", text: "Could not read campaign data." }], isError: true });
+  }
+}

@@ -30,13 +30,11 @@ to the deployment workflow as access-sensitive code.
    so only the production environment job can obtain the cloud credentials.
    Retain the repository-specific impersonation binding and the GitHub
    environment's main-only rule. Do not add a service-account key.
-3. In the campaign-read-bootstrap environment, retain EDTL_GOOGLE_WIF_PROVIDER,
-   EDTL_GOOGLE_DEPLOY_SERVICE_ACCOUNT, and EDTL_CAMPAIGN_READ_RUNTIME_ACCOUNT.
-   Add EDTL_CAMPAIGN_READ_BUILD_ACCOUNT with the dedicated build account email.
-   Set EDTL_CAMPAIGN_READ_AUTO_DEPLOY_ENABLED to true only after the IAM and WIF
-   changes are confirmed. The old bootstrap flag, Firebase CLI version and smoke
-   secret are not required for this deployment pipeline.
-4. Merge this PR after setup to run the first automatic deployment. If the PR
-   was already merged before enablement, merge a follow-up touching the workflow
-   or one of its listed build inputs. Check the GitHub job summary. Disable the
-   pipeline by setting EDTL_CAMPAIGN_READ_AUTO_DEPLOY_ENABLED to false.
+3. Retain the existing EDTL_GOOGLE_WIF_PROVIDER, EDTL_GOOGLE_DEPLOY_SERVICE_ACCOUNT,
+   and EDTL_CAMPAIGN_READ_RUNTIME_ACCOUNT variables in the main-only GitHub
+   environment. The build account name is explicit in the workflow. No new
+   GitHub configuration or credentials are required.
+4. Merge this PR **after** the Google IAM and provider changes are confirmed.
+   Merging activates automatic deploys. If the first run fails or production
+   deploys need to pause, disable the workflow in GitHub Actions. The one-time
+   bootstrap flag, CLI version, and smoke secret are no longer used.

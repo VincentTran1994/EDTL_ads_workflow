@@ -40,6 +40,12 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Only the owner can see the result of an unpublished Meta handoff.
+    match /privatePhotoMetaTransfers/{id} {
+      allow read: if isOwner();
+      allow write: if false;
+    }
+
     // Organic photo drafts and dispatch state are server-owned.
     match /socialPhotoDrafts/{id} {
       allow read: if isOwner();

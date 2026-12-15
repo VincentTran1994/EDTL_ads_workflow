@@ -255,7 +255,7 @@ export const campaignMetaDraft = onRequest({
       let videoId: string | undefined;
       let status: "facebook_draft" | "draft_review" = "draft_review";
       try {
-        const facebook = createProviders({ FACEBOOK_DRAFT_ENABLED: "true", FACEBOOK_PAGE_ID: page,
+        const facebook = createProviders({ NODE_ENV: "production", FACEBOOK_DRAFT_ENABLED: "true", FACEBOOK_PAGE_ID: page,
           FACEBOOK_GRAPH_VERSION: version, FACEBOOK_PAGE_ACCESS_TOKEN: token }, null).facebook!;
         const started = await facebook.start();
         if (!/^\d{5,32}$/.test(started.id)) throw new Error();

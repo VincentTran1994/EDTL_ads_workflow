@@ -31,6 +31,7 @@ export interface PlannedPost {
   platforms: Platform[];
   status: "planned" | "rendering" | "awaiting_approval" | "facebook_drafting" | "facebook_draft" | "approved" | "posted" | "rejected" | "video_failed" | "draft_review";
   generateVideo?: boolean;
+  manualMetaHandoff?: boolean;
   renderRequestedAt?: number;
   heygenVideoId?: string;
   facebookVideoId?: string;

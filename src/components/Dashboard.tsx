@@ -119,16 +119,16 @@ function Panels({ onSignOut }: { onSignOut: () => void }) {
           <strong className="block">Campaign inbox</strong>{waitingBriefs} awaiting review
         </a>
         <a className="rounded-lg border bg-white p-3 text-sm hover:border-zinc-500" href="#photo-inbox">
-          <strong className="block">Photo drafts</strong>Review images and captions
+          <strong className="block">Photo drafts</strong>Review, approve, and publish
         </a>
         <a className="rounded-lg border bg-white p-3 text-sm hover:border-zinc-500" href="#reel-inbox">
           <strong className="block">Reel drafts</strong>{readyReels} queued for Facebook
         </a>
         <a className="rounded-lg border bg-white p-3 text-sm hover:border-zinc-500" href={metaBusinessSuite} target="_blank" rel="noreferrer">
-          <strong className="block">Meta Business Suite ↗</strong>Check drafts and publish
+          <strong className="block">Meta Business Suite ↗</strong>Review and publish Reels
         </a>
       </nav>
-      <p className="text-sm text-zinc-600">Final photos and finished Reels can be sent to Facebook automatically as unpublished drafts. You review and publish in Meta Business Suite.</p>
+      <p className="text-sm text-zinc-600">Photos publish after you approve them here. Finished Reels go to Meta Business Suite automatically as unpublished drafts.</p>
       <Card title="Facebook activity">
         {data.metaReadError ? <p className="text-sm">Facebook activity is not available yet.</p> : data.metaActivity.length === 0
           ? <p className="text-sm text-zinc-600">No Facebook activity recorded yet.</p>
@@ -146,7 +146,7 @@ function Panels({ onSignOut }: { onSignOut: () => void }) {
         <Briefs briefs={data.briefs} posts={posts} onEdit={data.editBrief} onDecide={data.decideBrief} />
       </div>
       <div id="photo-inbox" className="scroll-mt-4">
-        <PhotoDrafts privateOnly />
+        <PhotoDrafts privateOnly paused={settings.killSwitch} />
       </div>
 
       {actionError && <p role="alert" className="text-sm text-red-700">{actionError}</p>}

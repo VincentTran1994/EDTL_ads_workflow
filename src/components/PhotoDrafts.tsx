@@ -22,7 +22,7 @@ const metaLabels: Record<string, string> = {
   needs_review: "Meta outcome uncertain. Check Business Suite before trying again.",
 };
 
-export default function PhotoDrafts({ privateOnly = false }: { privateOnly?: boolean }) {
+export default function PhotoDrafts({ privateOnly = false, handoffsPaused = false }: { privateOnly?: boolean; handoffsPaused?: boolean }) {
   const [drafts, setDrafts] = useState<PhotoDraft[]>([]);
   const [unavailable, setUnavailable] = useState(false);
   const [metaStatus, setMetaStatus] = useState<Record<string, string>>({});
@@ -63,7 +63,7 @@ export default function PhotoDrafts({ privateOnly = false }: { privateOnly?: boo
           )}
           {privateOnly && !metaStatus[d.id] && d.status === "private_draft" && (
             <MetaDraftAction key={d.digest} kind="photo" id={d.id} digest={async () => d.digest}
-              disabledReason={!validMedia ? "Image unavailable."
+              disabledReason={handoffsPaused ? "Sending to Meta is paused." : !validMedia ? "Image unavailable."
                 : /private review only|not a live offer|offer not active/i.test(d.caption)
                   ? "Private review only. Create a separate final image and caption before sending." : undefined} />
           )}

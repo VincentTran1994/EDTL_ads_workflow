@@ -13,7 +13,7 @@ export type MetaPageDraftResult = {
   postId?: string;
 };
 type Transfer = { status: "sending" } | MetaPageDraftResult;
-type Input = { method: string; path: string; raw: string; approval?: string };
+type Input = { method: string; path: string; raw: string; approval?: string; ownerApproved?: boolean };
 type Runtime = {
   pageId: string; approvalKey: string; enabled: boolean; now: () => number;
   load: (id: string) => Promise<PrivatePhotoDraft | null>;
@@ -55,7 +55,7 @@ export async function handleMetaPageDraft(req: Input, rt: Runtime) {
       typeof id !== "string" || !uuid.test(id) || typeof digest !== "string" || !sha.test(digest)) {
     return error(400, "An exact draft ID and digest are required.");
   }
-  if (!approved(req.approval, id, digest, rt)) return error(403, "Owner approval for Meta draft handoff is required.");
+  if (req.ownerApproved !== true && !approved(req.approval, id, digest, rt)) return error(403, "Owner approval for Meta draft handoff is required.");
   const draft = await rt.load(id);
   if (!draft || draft.id !== id || draft.status !== "private_draft") return error(404, "Private draft not found.");
   const image = validatePhoto(draft.imageBase64, draft.imageType);

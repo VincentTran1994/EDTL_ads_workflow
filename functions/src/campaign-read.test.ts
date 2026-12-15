@@ -88,3 +88,25 @@ test("supports separate existing and cloud credentials and fails closed on inval
   assert.equal((await f.run(call(), cloud, cloudHash)).status, 200);
   assert.deepEqual(f.reads, ["count", "count", "count"]);
 });
+
+test("Facebook activity is scoped, read-only, and labels unconfirmed status", async () => {
+  let reads = 0;
+  const reader = {
+    async countDrafts() { return 0; }, async getStatus() { return null; },
+    async getFacebookActivity() {
+      reads++;
+      return [{ kind: "photo", sourceId: id, status: "pending_review", syncUnconfirmed: true,
+        mediaUrl: "must not return", credential: "must not return", reactions: 0 }];
+    },
+  };
+  const run = (raw: string, auth = token) => handleCampaignRead("POST", auth, raw, hash, reader);
+  assert.equal((await run(call({}, "readFacebookActivity"), "")).status, 401);
+  await run(call({ collection: "customers" }, "readFacebookActivity"));
+  assert.equal(reads, 0);
+  const { activity } = summary((await run(call({}, "readFacebookActivity"))).body);
+  assert.equal(activity[0].status, "pending_review");
+  assert.equal(activity[0].syncUnconfirmed, true);
+  assert.equal(activity[0].reactions, 0);
+  assert.equal(activity[0].mediaUrl, undefined);
+  assert.equal(activity[0].credential, undefined);
+});

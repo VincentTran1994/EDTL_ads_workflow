@@ -18,6 +18,7 @@ export const DEFAULT_SETTINGS: Settings = {
 };
 
 export interface PlannedPost {
+  metaAutoState?: "queued" | "processed";
   id: string;
   horizon: PlanHorizon;
   day: number;
@@ -46,4 +47,14 @@ export interface LogRecord {
   message: string;
   createdAt: number;
   expiresAt: number;
+}
+
+export interface MetaActivity {
+  sourceId: string;
+  kind: "photo" | "reel";
+  status: "pending_review" | "published" | "needs_attention";
+  lastVerifiedAt?: number;
+  syncUnconfirmed?: boolean;
+  reactions?: number;
+  comments?: number;
 }

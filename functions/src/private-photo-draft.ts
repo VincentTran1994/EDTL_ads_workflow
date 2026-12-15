@@ -12,6 +12,7 @@ export type PrivatePhotoDraft = {
   digest: string;
   status: "private_draft";
   createdAt: number;
+  metaAutoState?: "queued";
 };
 
 type Input = { method: string; path: string; token?: string; raw: string };
@@ -41,10 +42,14 @@ export async function handlePrivatePhotoDraft(req: Input, rt: Runtime) {
   } catch {
     return error(400, "Invalid request.");
   }
-  if (Object.keys(body).some(k => !["id", "caption", "imageBase64", "imageType"].includes(k))) {
+  if (Object.keys(body).some(k => !["id", "caption", "imageBase64", "imageType", "destination"].includes(k))) {
     return error(400, "Unknown draft field.");
   }
-  const { id, caption, imageBase64, imageType } = body;
+  const { id, caption, imageBase64, imageType, destination } = body;
+  if (destination !== undefined && destination !== "facebook_draft") return error(400, "Unknown draft destination.");
+  if (destination === "facebook_draft" && typeof caption === "string" && /private review only|not a live offer|offer not active/i.test(caption)) {
+    return error(400, "Private-review content cannot be forwarded to Facebook.");
+  }
   if (typeof id !== "string" || !uuid.test(id)) return error(400, "A draft UUID is required.");
   if (typeof caption !== "string" || !caption.trim() || caption.length > 2200) {
     return error(400, "Invalid caption.");
@@ -57,7 +62,7 @@ export async function handlePrivatePhotoDraft(req: Input, rt: Runtime) {
 
   const digest = sha(JSON.stringify(["edtl:private-photo:v1", id, caption, imageType, sha(bytes)]));
   const status = "private_draft" as const;
-  if (await rt.create({ id, caption, imageBase64, imageType, digest, status, createdAt: rt.now() }) === "exists") {
+  if (await rt.create({ id, caption, imageBase64, imageType, digest, status, createdAt: rt.now(), ...(destination === "facebook_draft" ? { metaAutoState: "queued" as const } : {}) }) === "exists") {
     return error(409, "This draft ID already exists. Check the dashboard before submitting another draft.");
   }
   return { status: 201, body: { id, digest, status } };

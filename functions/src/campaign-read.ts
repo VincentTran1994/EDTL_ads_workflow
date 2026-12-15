@@ -40,6 +40,7 @@ function briefTargeting(value: unknown) {
 }
 
 export interface CampaignReader {
+  getFacebookActivity?(): Promise<Record<string, unknown>[]>;
   countDrafts(): Promise<number>;
   getStatus(campaignId: string): Promise<Record<string, unknown> | null>;
 }
@@ -89,9 +90,33 @@ export async function handleCampaignRead(
     inputSchema: { type: "object", additionalProperties: false, properties: {
       campaignId: { type: "string", description: "Optional existing campaign UUID", pattern: uuid.source },
     } },
-  }] });
+  }, ...(reader.getFacebookActivity ? [{
+    name: "readFacebookActivity",
+    description: "Read up to 30 recent organic Sevenfold Facebook handoffs and confirmed publication status. Engagement counts are observed reactions and comments, not ad reach. No media, contacts or write access.",
+    annotations: { readOnlyHint: true, destructiveHint: false },
+    inputSchema: { type: "object", additionalProperties: false },
+  }] : [])] });
   if (request.method !== "tools/call") return error(-32601, "Method not found");
   const params = object(request.params);
+  if (params?.name === "readFacebookActivity" && reader.getFacebookActivity) {
+    const args = params.arguments === undefined ? {} : object(params.arguments);
+    if (!args || Object.keys(args).length) return error(-32602, "No arguments are accepted");
+    try {
+      const rows = await reader.getFacebookActivity();
+      const data = rows.slice(0, 30).map(row => ({
+        kind: enumValue(row.kind, new Set(["photo", "reel"])),
+        sourceId: typeof row.sourceId === "string" && /^[a-zA-Z0-9_-]{1,90}$/.test(row.sourceId) ? row.sourceId : null,
+        status: enumValue(row.status, new Set(["pending_review", "published", "needs_attention"])),
+        lastVerifiedAt: timestamp(row.lastVerifiedAt),
+        syncUnconfirmed: row.syncUnconfirmed === true,
+        reactions: typeof row.reactions === "number" && Number.isSafeInteger(row.reactions) && row.reactions >= 0 ? row.reactions : null,
+        reactionsVerifiedAt: timestamp(row.reactionsVerifiedAt),
+        comments: typeof row.comments === "number" && Number.isSafeInteger(row.comments) && row.comments >= 0 ? row.comments : null,
+        commentsVerifiedAt: timestamp(row.commentsVerifiedAt),
+      }));
+      return ok({ content: [{ type: "text", text: JSON.stringify({ activity: data }) }], isError: false });
+    } catch { return ok({ content: [{ type: "text", text: "Could not read Facebook activity." }], isError: true }); }
+  }
   if (!params || params.name !== toolName) return error(-32602, "Unknown tool");
   const args = params.arguments === undefined ? {} : object(params.arguments);
   if (!args || Object.keys(args).some((k) => k !== "campaignId")) return error(-32602, "Invalid arguments");

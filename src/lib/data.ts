@@ -89,6 +89,7 @@ export function useDashboardData(enabled: boolean) {
         id: ref.id, theme: theme.trim(), day, horizon: day <= 30 ? 30 : day <= 60 ? 60 : 90,
         hook: "", script: "", caption: caption?.trim() ?? "", platforms: ["facebook"],
         status: videoUrl ? "awaiting_approval" : "planned", generateVideo: true, manualMetaHandoff: true,
+        ...(videoUrl ? { metaAutoState: "queued" } : {}),
         ...(videoUrl ? { videoUrl, aiGenerated } : { aiGenerated: true }),
       };
       await setDoc(ref, post);

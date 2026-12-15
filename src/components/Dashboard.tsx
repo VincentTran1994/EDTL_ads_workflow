@@ -107,8 +107,8 @@ function Panels({ onSignOut }: { onSignOut: () => void }) {
     <div className="mx-auto w-full max-w-6xl space-y-4 p-6">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold">EDTL Ads Review Desk</h1>
-          <p className="mt-1 text-sm text-zinc-600">Review incoming campaigns, photos, and Reels before they go live.</p>
+          <h1 className="text-2xl font-bold">EDTL Facebook Performance</h1>
+          <p className="mt-1 text-sm text-zinc-600">See what was published, how people interacted, and what still needs attention.</p>
           {data.error && <p role="alert" className="text-sm text-red-700">{data.error}</p>}
         </div>
         <button className="text-sm underline" onClick={onSignOut}>Sign out</button>
@@ -118,8 +118,8 @@ function Panels({ onSignOut }: { onSignOut: () => void }) {
         <a className="rounded-lg border bg-white p-3 text-sm hover:border-zinc-500" href="#campaign-intake">
           <strong className="block">Campaign inbox</strong>{waitingBriefs} awaiting review
         </a>
-        <a className="rounded-lg border bg-white p-3 text-sm hover:border-zinc-500" href="#photo-inbox">
-          <strong className="block">Photo drafts</strong>Review, approve, and publish
+        <a className="rounded-lg border bg-white p-3 text-sm hover:border-zinc-500" href="#facebook-performance">
+          <strong className="block">Facebook performance</strong>Views, clicks and interactions
         </a>
         <a className="rounded-lg border bg-white p-3 text-sm hover:border-zinc-500" href="#reel-inbox">
           <strong className="block">Reel drafts</strong>{readyReels} queued for Facebook
@@ -128,8 +128,9 @@ function Panels({ onSignOut }: { onSignOut: () => void }) {
           <strong className="block">Meta Business Suite ↗</strong>Review and publish Reels
         </a>
       </nav>
-      <p className="text-sm text-zinc-600">Photos publish after you approve them here. Finished Reels go to Meta Business Suite automatically as unpublished drafts.</p>
+      <div id="facebook-performance" className="scroll-mt-4">
       <Card title="Facebook activity">
+        <p className="mb-3 text-sm text-zinc-600">Lifetime stats for posts tracked by EDTL. Click counts are events, not a list of people. A dash means Meta did not return a verified value.</p>
         {data.metaReadError ? <p className="text-sm">Facebook activity is not available yet.</p> : data.metaActivity.length === 0
           ? <p className="text-sm text-zinc-600">No Facebook activity recorded yet.</p>
           : <ul className="divide-y text-sm">{data.metaActivity.map(item => (
@@ -138,16 +139,31 @@ function Panels({ onSignOut }: { onSignOut: () => void }) {
               {item.status === "published" ? "Published on Facebook" : item.status === "pending_review" ? "Unpublished · review in Meta" : "Check in Meta"}
               {item.syncUnconfirmed && <p className="text-zinc-600">Latest refresh couldn’t confirm status.</p>}
               {item.lastVerifiedAt && <p className="text-zinc-600">Last verified {new Date(item.lastVerifiedAt).toLocaleString()}</p>}
-              {(item.reactions != null || item.comments != null) && <p>{item.reactions ?? "—"} reactions · {item.comments ?? "—"} comments</p>}
+              {item.status === "published" && <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+                {[["Views", item.views, item.viewsVerifiedAt], ["Unique viewers", item.uniqueViewers, item.uniqueViewersVerifiedAt],
+                  ["Post clicks", item.postClicks, item.postClicksVerifiedAt], ["Link clicks", item.linkClicks, item.linkClicksVerifiedAt],
+                  ["Reactions", item.reactions, item.reactionsVerifiedAt], ["Comments", item.comments, item.commentsVerifiedAt]].map(([label, value, checked]) =>
+                    <div className="rounded border bg-zinc-50 p-2" key={String(label)}
+                      title={typeof checked === "number" ? "Metric checked " + new Date(checked).toLocaleString() : "No verified metric timestamp"}>
+                      <dt className="text-xs text-zinc-600">{label}</dt><dd className="text-lg font-semibold">{value ?? "—"}</dd>
+                    </div>)}
+              </dl>}
             </li>
           ))}</ul>}
+      </Card>
+      </div>
+      <Card title="Leads and follow-up">
+        <p className="text-sm text-zinc-600">Lead forms, customer contact details, and outreach history are not synced here yet. Facebook views and clicks do not count as leads or contacts reached out to.</p>
+        <a className="mt-2 inline-block text-sm underline" target="_blank" rel="noreferrer"
+          href="https://business.facebook.com/latest/leads_center?business_id=1505216011478669&asset_id=1502064836325065">Open the Sevenfold Leads Center ↗</a>
       </Card>
       <div id="campaign-intake" className="scroll-mt-4">
         <Briefs briefs={data.briefs} posts={posts} onEdit={data.editBrief} onDecide={data.decideBrief} />
       </div>
-      <div id="photo-inbox" className="scroll-mt-4">
-        <PhotoDrafts privateOnly paused={settings.killSwitch} />
-      </div>
+      <details id="photo-inbox" className="scroll-mt-4 rounded border bg-white p-3">
+        <summary className="cursor-pointer text-sm font-medium">Photo tools and draft history</summary>
+        <div className="mt-3"><PhotoDrafts privateOnly paused={settings.killSwitch} /></div>
+      </details>
 
       {actionError && <p role="alert" className="text-sm text-red-700">{actionError}</p>}
       <div id="save-reel" className="scroll-mt-4">

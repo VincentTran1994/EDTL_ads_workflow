@@ -24,7 +24,7 @@ export async function runVideoWorkflow(
     .filter((post) => post.platforms.includes("facebook") && !post.briefId)
     .sort((a, b) => a.day - b.day || a.id.localeCompare(b.id));
 
-  const due = posts.find((post) => post.status === "awaiting_approval" &&
+  const due = posts.find((post) => !post.manualMetaHandoff && post.status === "awaiting_approval" &&
     (post.heygenVideoId || post.videoUrl));
   if (due && providers.facebook) {
     let claimed: PlannedPost | undefined;

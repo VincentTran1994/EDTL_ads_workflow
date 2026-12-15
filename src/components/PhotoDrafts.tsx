@@ -3,11 +3,11 @@
 import { useEffect, useState } from "react";
 import { collection, documentId, getFirestore, limit, onSnapshot, orderBy, query, where } from "firebase/firestore";
 import { app } from "@/lib/firebase";
-import MetaDraftAction, { metaBusinessSuite } from "./MetaDraftAction";
+import { metaBusinessSuite } from "./MetaDraftAction";
 
 type PhotoDraft = {
   id: string; digest: string; caption: string; imageBase64: string; imageType: string;
-  status: string; postId?: string;
+  status: string; postId?: string; metaAutoState?: "queued" | "processed";
 };
 const labels: Record<string, string> = {
   private_draft: "Private draft · not sent to Facebook",
@@ -22,7 +22,7 @@ const metaLabels: Record<string, string> = {
   needs_review: "Meta outcome uncertain. Check Business Suite before trying again.",
 };
 
-export default function PhotoDrafts({ privateOnly = false, handoffsPaused = false }: { privateOnly?: boolean; handoffsPaused?: boolean }) {
+export default function PhotoDrafts({ privateOnly = false }: { privateOnly?: boolean }) {
   const [drafts, setDrafts] = useState<PhotoDraft[]>([]);
   const [unavailable, setUnavailable] = useState(false);
   const [metaStatus, setMetaStatus] = useState<Record<string, string>>({});
@@ -42,7 +42,7 @@ export default function PhotoDrafts({ privateOnly = false, handoffsPaused = fals
   ), [privateOnly]);
   return <section className="rounded-lg border border-zinc-200 bg-white p-4 shadow-sm">
     <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-zinc-500">{privateOnly ? "Private photo drafts" : "Facebook photo promotions"}</h2>
-    <p className="text-sm text-zinc-600">{privateOnly ? "Review the saved image and caption here. Meta-ready photos can be sent for review; you publish in Meta Business Suite." : "Organic posts only. Compare the saved image and caption before approving the exact version in chat. This view never publishes."}</p>
+    <p className="text-sm text-zinc-600">{privateOnly ? "Private photos stay here. Final photos submitted for Facebook are queued automatically. You publish in Meta Business Suite." : "Organic posts only. Compare the saved image and caption before approving the exact version in chat. This view never publishes."}</p>
     {unavailable ? <p className="mt-3 text-sm text-zinc-500">The private photo queue is not available yet.</p>
       : drafts.length === 0 ? <p className="mt-3 text-sm text-zinc-500">No photo drafts yet.</p>
       : <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{drafts.map(d => {
@@ -55,18 +55,14 @@ export default function PhotoDrafts({ privateOnly = false, handoffsPaused = fals
             <img className="max-h-52 w-full rounded object-contain" src={`data:${d.imageType};base64,${d.imageBase64}`} alt="Saved Facebook promotion preview" />
           )}
           <p className="whitespace-pre-wrap break-words text-sm">{d.caption}</p>
-          <p className="text-xs text-zinc-500">Review code: {d.digest.slice(0, 12)} · {labels[d.status] ?? "Unknown"}</p>
+          <p className="text-xs text-zinc-500">Review code: {d.digest.slice(0, 12)} · {d.metaAutoState ? "Final draft" : labels[d.status] ?? "Unknown"}</p>
           {privateOnly && metaLabels[metaStatus[d.id]] && (
             <p className="text-xs text-zinc-600">{metaLabels[metaStatus[d.id]]}{" "}
               <a className="underline" href="https://business.facebook.com/" target="_blank" rel="noreferrer">Open Meta Business Suite</a>
             </p>
           )}
-          {privateOnly && !metaStatus[d.id] && d.status === "private_draft" && (
-            <MetaDraftAction key={d.digest} kind="photo" id={d.id} digest={async () => d.digest}
-              disabledReason={handoffsPaused ? "Sending to Meta is paused." : !validMedia ? "Image unavailable."
-                : /private review only|not a live offer|offer not active/i.test(d.caption)
-                  ? "Private review only. Create a separate final image and caption before sending." : undefined} />
-          )}
+          {privateOnly && d.metaAutoState === "queued" && <p className="text-sm">Queued for Facebook draft transfer.</p>}
+          {privateOnly && !d.metaAutoState && !metaStatus[d.id] && <p className="text-sm">Private in EDTL. Not queued for Facebook.</p>}
           {privateOnly && metaStatus[d.id] && (
             <a className="inline-block text-sm underline" href={metaBusinessSuite} target="_blank" rel="noreferrer">Review in Meta Business Suite</a>
           )}

@@ -7,6 +7,8 @@ permissions: {}
 jobs:
   check-page:
     if: github.repository == 'VincentTran1994/EDTL_ads_workflow' && github.ref == 'refs/heads/main'
+    # Use the Page token already scoped to this environment; do not copy it to a repository secret.
+    environment: edtl_workflow
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
@@ -32,8 +34,10 @@ jobs:
                          (version, "FACEBOOK_GRAPH_VERSION"), (token, "FACEBOOK_PAGE_ACCESS_TOKEN")]
                          if not value]
               sys.exit("Missing GitHub configuration: " + ", ".join(missing))
-          if not re.fullmatch(r"[0-9]{1,30}", page) or not re.fullmatch(r"v[0-9]{1,3}\.[0-9]{1,3}", version):
-              sys.exit("Invalid configured Page ID or Graph API version.")
+          if page != "1502064836325065":
+              sys.exit("The configured ID is not the approved Sevenfold Page.")
+          if not re.fullmatch(r"v[0-9]{1,3}\.[0-9]{1,3}", version):
+              sys.exit("Invalid configured Graph API version.")
 
           class NoRedirect(HTTPRedirectHandler):
               def redirect_request(self, *args, **kwargs):
@@ -50,8 +54,7 @@ jobs:
               sys.exit("Could not verify Page identity. No post was sent.")
           if not isinstance(data, dict) or data.get("id") != page:
               sys.exit("The token did not resolve to the configured Page ID.")
-          if str(data.get("name", "")).strip().casefold() != "sevenfold by edtl":
-              sys.exit("The configured Page did not resolve to Sevenfold by EDTL. Verify the destination.")
-          print("Token is accepted for read-only access to the configured Sevenfold by EDTL Page.")
+          # A Page display name can change, but the approved Page ID above cannot.
+          print("Token is accepted for read-only access to the approved Sevenfold Page.")
           print("Publishing permissions were not verified. No post, boost, or ad was submitted.")
           PY

@@ -4,8 +4,8 @@ import { useState, type FormEvent } from "react";
 import { useAuth, useDashboardData } from "@/lib/data";
 import Briefs from "./Briefs";
 import PhotoDrafts from "./PhotoDrafts";
-import MetaDraftAction, { metaBusinessSuite } from "./MetaDraftAction";
-import { reelApprovalText, validReelVideoUrl } from "@/lib/meta-reel";
+import { metaBusinessSuite } from "./MetaDraftAction";
+import { validReelVideoUrl } from "@/lib/meta-reel";
 
 const badge: Record<string, string> = {
   planned: "bg-zinc-200 text-zinc-800",
@@ -86,8 +86,10 @@ function Panels({ onSignOut }: { onSignOut: () => void }) {
       const title = String(fields.get("theme") ?? "").trim();
       const caption = String(fields.get("caption") ?? "").trim();
       if (!title || !caption) throw new Error("Add a Reel title and caption before saving.");
-      await data.addVideoTopic(title, Number(fields.get("day")),
-        String(fields.get("videoUrl") ?? "").trim(), caption,
+      const url = String(fields.get("videoUrl") ?? "").trim();
+      if (!validReelVideoUrl(url)) throw new Error("Use a supported HeyGen video link for automatic Facebook drafting.");
+      if (/private review only|not a live offer|offer not active/i.test(caption)) throw new Error("Private-review captions cannot be queued for Facebook.");
+      await data.addVideoTopic(title, Number(fields.get("day")), url, caption,
         fields.get("aiGenerated") === "on");
       form.reset();
     });
@@ -98,7 +100,7 @@ function Panels({ onSignOut }: { onSignOut: () => void }) {
     ["planned", "rendering", "video_failed", "awaiting_approval", "facebook_drafting", "facebook_draft", "draft_review"].includes(p.status));
   const waitingBriefs = data.briefs.filter((brief) => brief.status === "draft").length;
   const readyReels = facebookDrafts.filter((post) => post.status === "awaiting_approval" && post.videoUrl && post.caption.trim() &&
-    !/private review only|not a live offer|offer not active/i.test(post.caption) && validReelVideoUrl(post.videoUrl)).length;
+    post.metaAutoState === "queued").length;
   const plan = posts.filter((p) => p.horizon <= horizon);
 
   return (
@@ -120,24 +122,37 @@ function Panels({ onSignOut }: { onSignOut: () => void }) {
           <strong className="block">Photo drafts</strong>Review images and captions
         </a>
         <a className="rounded-lg border bg-white p-3 text-sm hover:border-zinc-500" href="#reel-inbox">
-          <strong className="block">Reel drafts</strong>{readyReels} ready to review
+          <strong className="block">Reel drafts</strong>{readyReels} queued for Facebook
         </a>
         <a className="rounded-lg border bg-white p-3 text-sm hover:border-zinc-500" href={metaBusinessSuite} target="_blank" rel="noreferrer">
           <strong className="block">Meta Business Suite ↗</strong>Check drafts and publish
         </a>
       </nav>
-      <p className="text-sm text-zinc-600">New EDTL submissions appear here automatically. Saving or approving a draft does not publish it.</p>
+      <p className="text-sm text-zinc-600">Final photos and finished Reels can be sent to Facebook automatically as unpublished drafts. You review and publish in Meta Business Suite.</p>
+      <Card title="Facebook activity">
+        {data.metaReadError ? <p className="text-sm">Facebook activity is not available yet.</p> : data.metaActivity.length === 0
+          ? <p className="text-sm text-zinc-600">No Facebook activity recorded yet.</p>
+          : <ul className="divide-y text-sm">{data.metaActivity.map(item => (
+            <li key={item.kind + item.sourceId} className="space-y-1 py-2">
+              <strong>{item.kind === "photo" ? "Photo" : "Reel"}</strong>{" · "}
+              {item.status === "published" ? "Published on Facebook" : item.status === "pending_review" ? "Unpublished · review in Meta" : "Check in Meta"}
+              {item.syncUnconfirmed && <p className="text-zinc-600">Latest refresh couldn’t confirm status.</p>}
+              {item.lastVerifiedAt && <p className="text-zinc-600">Last verified {new Date(item.lastVerifiedAt).toLocaleString()}</p>}
+              {(item.reactions != null || item.comments != null) && <p>{item.reactions ?? "—"} reactions · {item.comments ?? "—"} comments</p>}
+            </li>
+          ))}</ul>}
+      </Card>
       <div id="campaign-intake" className="scroll-mt-4">
         <Briefs briefs={data.briefs} posts={posts} onEdit={data.editBrief} onDecide={data.decideBrief} />
       </div>
       <div id="photo-inbox" className="scroll-mt-4">
-        <PhotoDrafts privateOnly handoffsPaused={settings.killSwitch} />
+        <PhotoDrafts privateOnly />
       </div>
 
       {actionError && <p role="alert" className="text-sm text-red-700">{actionError}</p>}
       <div id="save-reel" className="scroll-mt-4">
       <Card title="Save a Reel draft">
-        <p className="mb-3 text-sm text-zinc-600">Add a finished video and caption to your review queue. This does not send anything to Meta.</p>
+        <p className="mb-3 text-sm text-zinc-600">Save a finished video and caption to queue an unpublished Facebook draft. This will not publish it.</p>
         <form onSubmit={addTopic} className="flex flex-wrap items-end gap-3 text-sm">
           <label className="flex min-w-52 flex-1 flex-col gap-1">
             Reel title
@@ -176,15 +191,8 @@ function Panels({ onSignOut }: { onSignOut: () => void }) {
             <p className="mt-2">{p.caption}</p>
             {p.videoUrl && <video className="mt-3 max-h-72 w-full rounded bg-zinc-900" controls playsInline preload="metadata" src={p.videoUrl} />}
             {p.facebookVideoId && <p className="mt-2 text-xs text-zinc-600">Facebook video ID: {p.facebookVideoId}</p>}
-            {p.status === "awaiting_approval" && p.videoUrl && (
-              <MetaDraftAction key={reelApprovalText(p)} kind="reel" id={p.id}
-                digest={async () => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",
-                  new TextEncoder().encode(reelApprovalText(p))))).map(b => b.toString(16).padStart(2, "0")).join("")}
-                disabledReason={settings.killSwitch ? "Sending to Meta is paused."
-                  : !p.caption.trim() ? "Add a final caption before sending."
-                  : /private review only|not a live offer|offer not active/i.test(p.caption) ? "Private review only. Save a final version before sending."
-                  : !validReelVideoUrl(p.videoUrl) ? "This video source is not supported for automatic handoff. Upload the finished video in Meta Business Suite." : undefined} />
-            )}
+            {p.metaAutoState === "queued" && <p className="mt-2">Queued for Facebook draft transfer.</p>}
+            {p.status === "awaiting_approval" && p.videoUrl && !p.metaAutoState && <p className="mt-2">Saved before automatic forwarding. Save a new final version to queue it.</p>}
             {p.status === "planned" && <p className="mt-2">Waiting for a finished video. Save the finished video and caption as a Reel draft before sending.</p>}
             {p.status === "facebook_drafting" && <p className="mt-2">Sending or awaiting confirmation. Check Meta before retrying.</p>}
             {p.status === "facebook_draft" && <p className="mt-2">Meta accepted the handoff. Verify the unpublished draft and publish manually in <a className="underline" href={metaBusinessSuite} target="_blank" rel="noreferrer">Meta Business Suite</a>.</p>}

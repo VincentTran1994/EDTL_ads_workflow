@@ -254,6 +254,7 @@ jobs:
       id-token: write
     env:
       WIF_PROVIDER: ${{ vars.EDTL_ADS_META_DRAFT_WIF_PROVIDER }}
+      PHOTO_APPROVAL_PUBLISH: ${{ vars.EDTL_ADS_DASHBOARD_PHOTO_PUBLISH_ENABLED }}
       AUTO_ENABLED: ${{ vars.EDTL_ADS_META_AUTO_ENABLED }}
       HANDOFF_ENABLED: ${{ vars.EDTL_ADS_META_DRAFT_HANDOFF_ENABLED }}
       RUNTIME: campaign-meta-draft-runtime@edtl-ads.iam.gserviceaccount.com
@@ -263,6 +264,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$WIF_PROVIDER" =~ ^projects/619070741695/locations/global/workloadIdentityPools/[a-z0-9-]+/providers/[a-z0-9-]+$ ]]
+          [[ -z "$PHOTO_APPROVAL_PUBLISH" || "$PHOTO_APPROVAL_PUBLISH" == true || "$PHOTO_APPROVAL_PUBLISH" == false ]]
           [[ -z "$AUTO_ENABLED" || "$AUTO_ENABLED" == true || "$AUTO_ENABLED" == false ]]
           [[ -z "$HANDOFF_ENABLED" || "$HANDOFF_ENABLED" == true || "$HANDOFF_ENABLED" == false ]]
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -311,7 +313,7 @@ jobs:
             --quiet --gen2 --project edtl-ads --region us-central1 \
             --runtime nodejs22 --source "$src" --entry-point campaignMetaDraft --trigger-http \
             --service-account "$RUNTIME" --build-service-account="projects/edtl-ads/serviceAccounts/$BUILDER" \
-            --timeout 110s --max-instances 2 --update-env-vars "META_PAGE_DRAFT_ENABLED=${HANDOFF_ENABLED:-false}"
+            --timeout 110s --max-instances 2 --update-env-vars "META_PAGE_DRAFT_ENABLED=${HANDOFF_ENABLED:-false},EDTL_DASHBOARD_PHOTO_PUBLISH_ENABLED=${PHOTO_APPROVAL_PUBLISH:-false}"
       - name: Update the preconfigured private scheduler function
         run: |
           set -euo pipefail
@@ -340,15 +342,15 @@ jobs:
           uri="$(gcloud functions describe campaignMetaDraftSync --gen2 --project edtl-ads --region us-central1 --format='value(serviceConfig.uri)')"
           code="$(curl --silent --show-error --max-time 20 --output /dev/null --write-out '%{http_code}' --request POST "$uri")"
           [[ "$code" == 403 || "$code" == 401 ]]
-      - name: Verify both routes reject anonymous requests without sending anything
+      - name: Verify all dashboard routes reject anonymous requests without sending anything
         run: |
           set -euo pipefail
-          for kind in photo reel; do
-            code="$(curl --silent --show-error --max-time 20 --output "$RUNNER_TEMP/meta-${kind}.json" --write-out '%{http_code}' \
+          for kind in photo/draft photo/publish reel; do
+            code="$(curl --silent --show-error --max-time 20 --output "$RUNNER_TEMP/meta-denied.json" --write-out '%{http_code}' \
               --request POST --header 'Content-Type: application/json' --data '{}' \
               "https://us-central1-edtl-ads.cloudfunctions.net/campaignMetaDraft/dashboard/$kind")"
             test "$code" = 401
-            jq -e '.error == "Owner sign-in required."' "$RUNNER_TEMP/meta-${kind}.json" >/dev/null
+            jq -e '.error == "Owner sign-in required."' "$RUNNER_TEMP/meta-denied.json" >/dev/null
           done
 
   release-status:

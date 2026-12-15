@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
-import { handlePrivatePhotoDraft, type PrivatePhotoDraft } from "./private-photo-draft.ts";
+import { handlePrivatePhotoDraft, matchesPublicPhotoReview, type PrivatePhotoDraft } from "./private-photo-draft.ts";
 
 const token = "t".repeat(43);
 const secretHash = createHash("sha256").update(token).digest("hex");
@@ -84,8 +84,22 @@ test("only an explicitly final Facebook draft is queued, never private review ar
   assert.equal((await send({ destination: "facebook_draft", caption: "Private review only" })).status, 400);
   assert.equal(db.size, 0);
   assert.equal((await send({ destination: "facebook_draft", caption: "Sevenfold paper supplies" })).status, 201);
-  assert.equal(db.get(body.id)?.metaAutoState, "queued");
+  assert.equal(db.get(body.id)?.publicationIntent, "owner_approval");
+  assert.equal(Object.hasOwn(db.get(body.id)!, "metaAutoState"), false);
   const privateOnly = setup();
   await handlePrivatePhotoDraft(valid, privateOnly.rt);
-  assert.equal(privateOnly.db.get(body.id)?.metaAutoState, undefined);
+  assert.equal(privateOnly.db.get(body.id)?.publicationIntent, undefined);
+});
+
+test("dashboard can save, but neither path can publish and private or changed content cannot be approved", async () => {
+  const { db, rt } = setup();
+  const raw = JSON.stringify({ ...body, caption: "Sevenfold catalog", destination: "facebook_photo" });
+  const out = await handlePrivatePhotoDraft({ ...valid, raw, token: undefined, verifiedOwner: true }, rt);
+  assert.equal(out.status, 201);
+  const item = db.get(body.id)!;
+  assert.equal(matchesPublicPhotoReview(item, item.id, item.digest), true);
+  assert.equal(matchesPublicPhotoReview({ ...item, caption: "changed" }, item.id, item.digest), false);
+  assert.equal(matchesPublicPhotoReview({ ...item, publicationIntent: undefined }, item.id, item.digest), false);
+  assert.equal(matchesPublicPhotoReview({ ...item, caption: "Diagnostic only. Please do not publish." }, item.id, item.digest), false);
+  assert.equal((await handlePrivatePhotoDraft({ ...valid, path: "/publish", verifiedOwner: true }, rt)).status, 404);
 });

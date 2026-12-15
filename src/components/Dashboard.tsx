@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import type { Settings } from "@/lib/types";
 import { useAuth, useDashboardData } from "@/lib/data";
 import Briefs from "./Briefs";
 import PhotoDrafts from "./PhotoDrafts";
@@ -78,16 +77,17 @@ function Panels({ onSignOut }: { onSignOut: () => void }) {
     }
   }
 
-  const setSettings = (s: Settings) => void act(() => data.saveSettings(s));
   const nextDay = Math.min(90, Math.max(0, ...posts.filter((p) => p.generateVideo).map((p) => p.day)) + 1);
   function addTopic(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
     const fields = new FormData(form);
     void act(async () => {
-      await data.addVideoTopic(String(fields.get("theme") ?? ""), Number(fields.get("day")),
-        String(fields.get("videoUrl") ?? "").trim() || undefined,
-        String(fields.get("caption") ?? "").trim() || undefined,
+      const title = String(fields.get("theme") ?? "").trim();
+      const caption = String(fields.get("caption") ?? "").trim();
+      if (!title || !caption) throw new Error("Add a Reel title and caption before saving.");
+      await data.addVideoTopic(title, Number(fields.get("day")),
+        String(fields.get("videoUrl") ?? "").trim(), caption,
         fields.get("aiGenerated") === "on");
       form.reset();
     });
@@ -96,36 +96,51 @@ function Panels({ onSignOut }: { onSignOut: () => void }) {
   const queue = posts.filter((p) => p.status === "awaiting_approval" && !p.generateVideo);
   const facebookDrafts = posts.filter((p) => p.generateVideo &&
     ["planned", "rendering", "video_failed", "awaiting_approval", "facebook_drafting", "facebook_draft", "draft_review"].includes(p.status));
+  const waitingBriefs = data.briefs.filter((brief) => brief.status === "draft").length;
+  const readyReels = facebookDrafts.filter((post) => post.status === "awaiting_approval" && post.videoUrl && post.caption.trim() &&
+    !/private review only|not a live offer|offer not active/i.test(post.caption) && validReelVideoUrl(post.videoUrl)).length;
   const plan = posts.filter((p) => p.horizon <= horizon);
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-4 p-6">
-      <header className="flex flex-wrap items-center justify-between gap-3">
+      <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold">EDTL Ads Workflow</h1>
-          <p className="text-sm text-zinc-500">
-            Live from Firestore. {data.error && <span className="text-red-600">{data.error}</span>}{" "}
-            <button className="underline" onClick={onSignOut}>Sign out</button>
-          </p>
+          <h1 className="text-2xl font-bold">EDTL Ads Review Desk</h1>
+          <p className="mt-1 text-sm text-zinc-600">Review incoming campaigns, photos, and Reels before they go live.</p>
+          {data.error && <p role="alert" className="text-sm text-red-700">{data.error}</p>}
         </div>
-        <div className="flex gap-2">
-          <span className={`rounded px-3 py-1 text-sm font-medium ${settings.killSwitch ? "bg-red-600 text-white" : "bg-emerald-600 text-white"}`}>
-            {settings.killSwitch ? "Handoffs paused" : "Kill switch off"}
-          </span>
-          <span className={`rounded px-3 py-1 text-sm font-medium ${settings.dryRun ? "bg-amber-500 text-white" : "bg-blue-600 text-white"}`}>
-            {settings.dryRun ? "Video worker: dry-run" : "Video worker: live mode"}
-          </span>
-          <a href="#worker-settings" className="self-center text-sm underline">Worker settings</a>
-        </div>
+        <button className="text-sm underline" onClick={onSignOut}>Sign out</button>
       </header>
-      <PhotoDrafts privateOnly />
+
+      <nav aria-label="Review desk" className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+        <a className="rounded-lg border bg-white p-3 text-sm hover:border-zinc-500" href="#campaign-intake">
+          <strong className="block">Campaign inbox</strong>{waitingBriefs} awaiting review
+        </a>
+        <a className="rounded-lg border bg-white p-3 text-sm hover:border-zinc-500" href="#photo-inbox">
+          <strong className="block">Photo drafts</strong>Review images and captions
+        </a>
+        <a className="rounded-lg border bg-white p-3 text-sm hover:border-zinc-500" href="#reel-inbox">
+          <strong className="block">Reel drafts</strong>{readyReels} ready to review
+        </a>
+        <a className="rounded-lg border bg-white p-3 text-sm hover:border-zinc-500" href={metaBusinessSuite} target="_blank" rel="noreferrer">
+          <strong className="block">Meta Business Suite ↗</strong>Check drafts and publish
+        </a>
+      </nav>
+      <p className="text-sm text-zinc-600">New EDTL submissions appear here automatically. Saving or approving a draft does not publish it.</p>
+      <div id="campaign-intake" className="scroll-mt-4">
+        <Briefs briefs={data.briefs} posts={posts} onEdit={data.editBrief} onDecide={data.decideBrief} />
+      </div>
+      <div id="photo-inbox" className="scroll-mt-4">
+        <PhotoDrafts privateOnly handoffsPaused={settings.killSwitch} />
+      </div>
 
       {actionError && <p role="alert" className="text-sm text-red-700">{actionError}</p>}
+      <div id="save-reel" className="scroll-mt-4">
       <Card title="Save a Reel draft">
-        <p className="mb-3 text-sm text-zinc-600">Save a topic for the video worker or attach a finished video and caption. Saving does not send to Meta. When the video is ready, review it below and approve the handoff separately.</p>
+        <p className="mb-3 text-sm text-zinc-600">Add a finished video and caption to your review queue. This does not send anything to Meta.</p>
         <form onSubmit={addTopic} className="flex flex-wrap items-end gap-3 text-sm">
           <label className="flex min-w-52 flex-1 flex-col gap-1">
-            Video topic
+            Reel title
             <input name="theme" required maxLength={160} className="rounded border border-zinc-300 px-3 py-2" />
           </label>
           <label className="flex flex-col gap-1">
@@ -134,12 +149,12 @@ function Panels({ onSignOut }: { onSignOut: () => void }) {
               className="w-28 rounded border border-zinc-300 px-3 py-2" />
           </label>
           <label className="flex min-w-52 flex-1 flex-col gap-1">
-            Finished video URL (optional, public HTTPS)
-            <input name="videoUrl" type="url" className="rounded border border-zinc-300 px-3 py-2" />
+            Finished video URL (public HTTPS)
+            <input name="videoUrl" type="url" required className="rounded border border-zinc-300 px-3 py-2" />
           </label>
           <label className="flex min-w-52 flex-1 flex-col gap-1">
-            Caption (required with a video URL)
-            <input name="caption" maxLength={1000} className="rounded border border-zinc-300 px-3 py-2" />
+            Caption
+            <input name="caption" required maxLength={1000} className="rounded border border-zinc-300 px-3 py-2" />
           </label>
           <label className="flex items-center gap-2">
             <input name="aiGenerated" type="checkbox" />
@@ -151,8 +166,11 @@ function Panels({ onSignOut }: { onSignOut: () => void }) {
         </form>
       </Card>
 
+      </div>
+      <div id="reel-inbox" className="scroll-mt-4">
       <Card title={`Review Reel drafts (${facebookDrafts.length})`}>
-        {facebookDrafts.length === 0 ? <p className="text-sm text-zinc-500">No videos queued for Facebook yet.</p> :
+        <a className="mb-3 inline-block text-sm underline" href="#save-reel">Add a finished Reel</a>
+        {facebookDrafts.length === 0 ? <p className="text-sm text-zinc-500">No Reel drafts yet.</p> :
           <ul className="space-y-4">{facebookDrafts.map((p) => <li key={p.id} className="rounded border border-zinc-200 p-3 text-sm">
             <div className="flex items-center justify-between gap-2"><strong>{p.theme}</strong><Badge value={p.status} /></div>
             <p className="mt-2">{p.caption}</p>
@@ -162,42 +180,21 @@ function Panels({ onSignOut }: { onSignOut: () => void }) {
               <MetaDraftAction key={reelApprovalText(p)} kind="reel" id={p.id}
                 digest={async () => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",
                   new TextEncoder().encode(reelApprovalText(p))))).map(b => b.toString(16).padStart(2, "0")).join("")}
-                disabledReason={settings.killSwitch ? "Handoffs are paused in Worker settings."
+                disabledReason={settings.killSwitch ? "Sending to Meta is paused."
                   : !p.caption.trim() ? "Add a final caption before sending."
                   : /private review only|not a live offer|offer not active/i.test(p.caption) ? "Private review only. Save a final version before sending."
                   : !validReelVideoUrl(p.videoUrl) ? "This video source is not supported for automatic handoff. Upload the finished video in Meta Business Suite." : undefined} />
             )}
-            {p.status === "planned" && <p className="mt-2">Waiting for a finished video. {settings.dryRun ? "The worker is in dry-run and will not render." : "The worker must be configured to render this video."}</p>}
+            {p.status === "planned" && <p className="mt-2">Waiting for a finished video. Save the finished video and caption as a Reel draft before sending.</p>}
             {p.status === "facebook_drafting" && <p className="mt-2">Sending or awaiting confirmation. Check Meta before retrying.</p>}
             {p.status === "facebook_draft" && <p className="mt-2">Meta accepted the handoff. Verify the unpublished draft and publish manually in <a className="underline" href={metaBusinessSuite} target="_blank" rel="noreferrer">Meta Business Suite</a>.</p>}
             {p.status === "draft_review" && <p className="mt-2 text-red-700">Draft submission needs manual review in Meta before retrying.</p>}
           </li>)}</ul>}
       </Card>
 
-      <div id="worker-settings" className="grid scroll-mt-4 gap-4 md:grid-cols-3">
-        <Card title="Worker settings">
-          <div className="space-y-3 text-sm">
-            <label className="flex items-center justify-between">
-              Video worker dry-run
-              <input type="checkbox" disabled={busy} checked={settings.dryRun} onChange={(e) => setSettings({ ...settings, dryRun: e.target.checked })} />
-            </label>
-            <label className="flex items-center justify-between">
-              Pause external work (kill switch)
-              <input type="checkbox" disabled={busy} checked={settings.killSwitch} onChange={(e) => setSettings({ ...settings, killSwitch: e.target.checked })} />
-            </label>
-            <p className="text-xs text-zinc-600">Dry-run only affects the scheduled video worker. It does not send drafts. Manual Meta handoffs require separate approval and respect the kill switch.</p>
-            <label className="flex items-center justify-between">
-              Planned daily ad budget ($)
-              <input type="number" min={0} disabled={busy} className="w-24 rounded border px-2 py-1" value={settings.dailyBudgetUsd} onChange={(e) => setSettings({ ...settings, dailyBudgetUsd: Number(e.target.value) })} />
-            </label>
-            <label className="flex items-center justify-between">
-              Planned monthly video budget ($)
-              <input type="number" min={0} disabled={busy} className="w-24 rounded border px-2 py-1" value={settings.monthlyVideoBudgetUsd} onChange={(e) => setSettings({ ...settings, monthlyVideoBudgetUsd: Number(e.target.value) })} />
-            </label>
-          </div>
-        </Card>
+      </div>
 
-        <div className="md:col-span-2">
+      {queue.length > 0 && (
           <Card title={`Approval queue (${queue.length})`}>
             {queue.length === 0 ? (
               <p className="text-sm text-zinc-500">Nothing waiting for approval.</p>
@@ -226,11 +223,10 @@ function Panels({ onSignOut }: { onSignOut: () => void }) {
               </ul>
             )}
           </Card>
-        </div>
-      </div>
+      )}
 
-      <Briefs briefs={data.briefs} posts={posts} onEdit={data.editBrief} onDecide={data.decideBrief} />
-
+      <details className="space-y-3 rounded-lg border bg-white p-4">
+        <summary className="cursor-pointer text-sm font-medium">Campaign planning and diagnostics</summary>
       {posts.length === 0 && (
         <Card title="No plan yet">
           <button className="rounded bg-zinc-900 px-3 py-1 text-sm text-white" disabled={busy} onClick={() => void act(data.seedSamplePlan)}>Load sample plan</button>
@@ -275,6 +271,12 @@ function Panels({ onSignOut }: { onSignOut: () => void }) {
           ))}
         </ul>
       </Card>
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" disabled={busy} checked={settings.killSwitch}
+          onChange={(event) => void act(() => data.saveSettings({ ...settings, killSwitch: event.target.checked }))} />
+        Pause external sends and scheduled work
+      </label>
+      </details>
     </div>
   );
 }

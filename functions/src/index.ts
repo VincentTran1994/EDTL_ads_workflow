@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { verifyChatPhotoApproval, verifyApprovedOffer, type ChatPhotoApproval } from "./chat-photo-approval.ts";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { reelApprovalText } from "../../src/lib/meta-reel.ts";
 import { onRequest } from "firebase-functions/v2/https";
@@ -199,6 +200,8 @@ const metaPageDraftVersion = defineString("META_PAGE_DRAFT_GRAPH_VERSION", { def
 const metaPageDraftEnabled = defineString("META_PAGE_DRAFT_ENABLED", { default: "false" });
 const dashboardPhotoPublishEnabled = defineString("EDTL_DASHBOARD_PHOTO_PUBLISH_ENABLED", { default: "false" });
 /** Verified-owner photo controls and draft-only Reel handoff. */
+const chatPhotoApprovalPublicKey = defineString("EDTL_CHAT_PHOTO_APPROVAL_PUBLIC_KEY", { default: "" });
+
 export const campaignMetaDraft = onRequest({
   region: "us-central1",
   invoker: "public",
@@ -219,12 +222,20 @@ async function runMetaDraft(req: MetaDraftRequest, reply: (status: number, body:
     const db = getFirestore();
     const settingsRef = db.collection("settings").doc("main");
     const stagePhoto = req.path === "/dashboard/photo/draft";
-    const approvePhoto = req.path === "/dashboard/photo/publish";
+    const chatPhoto = req.path === "/approved/photo/publish";
+    const approvePhoto = req.path === "/dashboard/photo/publish" || chatPhoto;
     const browserRoute = stagePhoto || approvePhoto || req.path === "/dashboard/reel";
     if (!browserRoute) { reply(404, { error: "Unknown action." }); return; }
     if (trustedQueue && req.path !== "/dashboard/reel") { reply(403, { error: "Photos require dashboard approval." }); return; }
     let ownerUid: string | undefined;
-    if (browserRoute && !trustedQueue) {
+    let chatApproval: ChatPhotoApproval | null = null;
+    if (chatPhoto) {
+      if (req.method !== "POST") { reply(405, { error: "Use POST." }); return; }
+      if (!req.is("application/json")) { reply(415, { error: "Use JSON." }); return; }
+      chatApproval = verifyChatPhotoApproval(req.rawBody?.toString("utf8") ?? "", req.get("x-edtl-chat-photo-signature") ?? "", chatPhotoApprovalPublicKey.value(), Date.now());
+      if (!chatApproval) { reply(401, { error: "A signed owner chat approval is required." }); return; }
+      ownerUid = "edtl-owner-approved-chat";
+    } else if (browserRoute && !trustedQueue) {
       if (req.method !== "POST") { reply(405, { error: "Use POST." }); return; }
       const token = /^Bearer ([A-Za-z0-9_.-]{1,8192})$/.exec(req.get("authorization") ?? "")?.[1];
       if (!token) { reply(401, { error: "Owner sign-in required." }); return; }
@@ -260,6 +271,15 @@ async function runMetaDraft(req: MetaDraftRequest, reply: (status: number, body:
           !/^v[0-9]{1,2}[.][0-9]+$/.test(version) || (await settingsRef.get()).data()?.killSwitch !== false) {
         reply(503, { error: "Photo publishing is off." }); return;
       }
+      if (chatApproval) {
+        const saved = (await photoDrafts.doc(chatApproval.id).get()).data() as PrivatePhotoDraft | undefined;
+        if (!matchesPublicPhotoReview(saved, chatApproval.id, chatApproval.digest)) {
+          reply(409, { error: "Photo is private, changed, or unavailable." }); return;
+        }
+        if (!await verifyApprovedOffer(saved.caption, chatApproval.sale)) {
+          reply(412, { error: "Checkout did not verify the approved offer." }); return;
+        }
+      }
       const graph = async (suffix: string) => {
         const response = await fetch("https://graph.facebook.com/" + version + "/" + suffix, {
           headers: { Authorization: "Bearer " + token }, redirect: "error", signal: AbortSignal.timeout(6000),
@@ -272,7 +292,8 @@ async function runMetaDraft(req: MetaDraftRequest, reply: (status: number, body:
       }
       const transfers = db.collection("privatePhotoMetaTransfers");
       let claimed: PrivatePhotoDraft | undefined;
-      const result = await approveDashboardPhoto(req.rawBody?.toString("utf8") ?? "", {
+      const approvalBody = chatApproval ? JSON.stringify({ id: chatApproval.id, digest: chatApproval.digest }) : req.rawBody?.toString("utf8") ?? "";
+      const result = await approveDashboardPhoto(approvalBody, {
         pageId: page, ownerUid, enabled: true, now: Date.now,
         async claim(id, digest, uid) {
           const claim = await db.runTransaction(async tx => {
@@ -280,8 +301,9 @@ async function runMetaDraft(req: MetaDraftRequest, reply: (status: number, body:
             const [prior, photo, settings] = await Promise.all([tx.get(ref), tx.get(photoDrafts.doc(id)), tx.get(settingsRef)]);
             if (prior.exists) return { state: "already_claimed" as const };
             const saved = photo.data() as PrivatePhotoDraft | undefined;
-            if (settings.data()?.killSwitch !== false || !matchesPublicPhotoReview(saved, id, digest)) return { state: "unavailable" as const };
-            tx.create(ref, { id, digest, pageId: page, status: "publishing_public", approvedBy: uid, approvedAt: Date.now() });
+            if (settings.data()?.killSwitch !== false || (chatApproval && Date.now() >= chatApproval.expiresAt) || !matchesPublicPhotoReview(saved, id, digest)) return { state: "unavailable" as const };
+            tx.create(ref, { id, digest, pageId: page, status: "publishing_public", approvedBy: uid, approvedAt: Date.now(),
+              ...(chatApproval ? { approvalSource: "owner_chat", approvalRef: chatApproval.approvalRef } : {}) });
             return { state: "claimed" as const, saved };
           });
           if (claim.state === "claimed") claimed = claim.saved;

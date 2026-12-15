@@ -121,3 +121,30 @@ test("provider status that is not demonstrably unpublished needs review", async 
   assert.deepEqual(await sendUnpublishedMetaPhoto(draft, pageId, "v27.0", "test-token", fetchStub),
     { status: "needs_review", mediaId: "123456", postId: pageId + "_678901" });
 });
+
+import { approvedReel } from "./dashboard-meta-reel.ts";
+import { reelApprovalText } from "../../src/lib/meta-reel.ts";
+import type { PlannedPost } from "../../src/lib/types.ts";
+
+test("dashboard Reel approval binds the saved content and the ready state", () => {
+  const post: PlannedPost = {
+    id: "fixture", day: 1, horizon: 30, theme: "Test", hook: "", script: "",
+    caption: "A Sevenfold review draft", platforms: ["facebook"], generateVideo: true,
+    aiGenerated: true, status: "awaiting_approval", videoUrl: "https://heygen-resources-prod.s3.amazonaws.com/fixture.mp4",
+  };
+  const digest = hash(reelApprovalText(post));
+  assert.equal(approvedReel(post, post.id, digest), true);
+  assert.equal(approvedReel({ ...post, caption: "Changed" }, post.id, digest), false);
+  assert.equal(approvedReel({ ...post, status: "facebook_drafting" }, post.id, digest), false);
+  assert.equal(approvedReel({ ...post, aiGenerated: false }, post.id, digest), false);
+  const bad = { ...post, videoUrl: "https://heygen-resources-prod.s3.amazonaws.com.invalid/fixture.mp4" };
+  assert.equal(approvedReel(bad, bad.id, hash(reelApprovalText(bad))), false);
+});
+
+test("dashboard photo authorization is server-provided, not a request body field", async () => {
+  const x = setup();
+  const unsigned = { ...x.req, approval: undefined };
+  assert.equal((await handleMetaPageDraft(unsigned, x.rt)).status, 403);
+  const payload = JSON.parse(x.req.raw);
+  assert.equal((await handleMetaPageDraft({ ...unsigned, raw: JSON.stringify({ ...payload, ownerApproved: true }) }, x.rt)).status, 400);
+});

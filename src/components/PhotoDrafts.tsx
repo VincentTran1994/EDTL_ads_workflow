@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { collection, documentId, getFirestore, limit, onSnapshot, orderBy, query, where } from "firebase/firestore";
 import { app } from "@/lib/firebase";
+import MetaDraftAction, { metaBusinessSuite } from "./MetaDraftAction";
 
 type PhotoDraft = {
   id: string; digest: string; caption: string; imageBase64: string; imageType: string;
@@ -41,7 +42,7 @@ export default function PhotoDrafts({ privateOnly = false }: { privateOnly?: boo
   ), [privateOnly]);
   return <section className="rounded-lg border border-zinc-200 bg-white p-4 shadow-sm">
     <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-zinc-500">{privateOnly ? "Private photo drafts" : "Facebook photo promotions"}</h2>
-    <p className="text-sm text-zinc-600">{privateOnly ? "Review the saved image and caption. A separate approved handoff can send an unpublished draft to Meta. This dashboard never publishes." : "Organic posts only. Compare the saved image and caption before approving the exact version in chat. This view never publishes."}</p>
+    <p className="text-sm text-zinc-600">{privateOnly ? "Review the saved image and caption here. Meta-ready photos can be sent for review; you publish in Meta Business Suite." : "Organic posts only. Compare the saved image and caption before approving the exact version in chat. This view never publishes."}</p>
     {unavailable ? <p className="mt-3 text-sm text-zinc-500">The private photo queue is not available yet.</p>
       : drafts.length === 0 ? <p className="mt-3 text-sm text-zinc-500">No photo drafts yet.</p>
       : <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{drafts.map(d => {
@@ -59,6 +60,15 @@ export default function PhotoDrafts({ privateOnly = false }: { privateOnly?: boo
             <p className="text-xs text-zinc-600">{metaLabels[metaStatus[d.id]]}{" "}
               <a className="underline" href="https://business.facebook.com/" target="_blank" rel="noreferrer">Open Meta Business Suite</a>
             </p>
+          )}
+          {privateOnly && !metaStatus[d.id] && d.status === "private_draft" && (
+            <MetaDraftAction key={d.digest} kind="photo" id={d.id} digest={async () => d.digest}
+              disabledReason={!validMedia ? "Image unavailable."
+                : /private review only|not a live offer|offer not active/i.test(d.caption)
+                  ? "Private review only. Create a separate final image and caption before sending." : undefined} />
+          )}
+          {privateOnly && metaStatus[d.id] && (
+            <a className="inline-block text-sm underline" href={metaBusinessSuite} target="_blank" rel="noreferrer">Review in Meta Business Suite</a>
           )}
           {!privateOnly && result && d.status === "published" && <a className="text-sm underline"
             href={`https://www.facebook.com/${result[1]}/posts/${result[2]}`} target="_blank" rel="noreferrer">Open Facebook post</a>}

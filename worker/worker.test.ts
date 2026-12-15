@@ -148,3 +148,15 @@ test("Meta request finishes a Reel as DRAFT with title, caption, and AI disclosu
     globalThis.fetch = original;
   }
 });
+
+test("a dashboard Reel waits for the owner's explicit handoff", async () => {
+  const store = new MemoryStore();
+  store.settings.dryRun = false;
+  const fake = fakeProviders();
+  store.posts.push({ ...videoPost("manual"), manualMetaHandoff: true });
+  for (const phase of ["script", "poll", "wait"]) {
+    await runVideoWorkflow(store, () => fake.providers, phase, TODAY);
+  }
+  assert.equal(store.posts[0].status, "awaiting_approval");
+  assert.equal(fake.draftCount(), 0);
+});

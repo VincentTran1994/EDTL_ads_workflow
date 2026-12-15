@@ -1,6 +1,10 @@
 import { onRequest } from "firebase-functions/v2/https";
 import { defineSecret, defineString } from "firebase-functions/params";
 import { getApps, initializeApp } from "firebase-admin/app";
+import { getAuth } from "firebase-admin/auth";
+import { approvedReel, reelId } from "./dashboard-meta-reel.ts";
+import { createProviders } from "../../worker/providers.ts";
+import type { PlannedPost } from "../../src/lib/types.ts";
 import { FieldPath, getFirestore } from "firebase-admin/firestore";
 import { FirestoreIntakeStore } from "../../server/intake/firestore-store.ts";
 import { handleIntake, INTAKE_PATH, MAX_BODY_BYTES } from "../../server/intake/handler.ts";
@@ -191,17 +195,90 @@ export const campaignMetaDraft = onRequest({
   serviceAccount: "campaign-meta-draft-runtime@edtl-ads.iam.gserviceaccount.com",
   secrets: [metaPageDraftToken, metaPageDraftApproval],
   maxInstances: 2,
-  timeoutSeconds: 35,
-  cors: false,
+  timeoutSeconds: 110,
+  cors: ["https://edtl-ads.web.app", "https://edtl-ads.firebaseapp.com"],
 }, async (req, res) => {
   res.set("Cache-Control", "no-store");
   try {
     const db = getFirestore();
+    const settingsRef = db.collection("settings").doc("main");
+    const browserRoute = req.path === "/dashboard/photo" || req.path === "/dashboard/reel";
+    let ownerApproved = false;
+    if (browserRoute) {
+      if (req.method !== "POST") { res.status(405).json({ error: "Use POST." }); return; }
+      const token = /^Bearer ([A-Za-z0-9_.-]{1,8192})$/.exec(req.get("authorization") ?? "")?.[1];
+      if (!token) { res.status(401).json({ error: "Owner sign-in required." }); return; }
+      const user = await getAuth().verifyIdToken(token).catch(() => null);
+      if (!user?.email_verified || user.email !== "trancongvuit@gmail.com") {
+        res.status(403).json({ error: "Owner approval required." }); return;
+      }
+      ownerApproved = true;
+    }
+    if (req.path === "/dashboard/reel") {
+      const page = metaPageDraftId.value();
+      const version = metaPageDraftVersion.value();
+      if (metaPageDraftEnabled.value() !== "true" || page !== "1502064836325065" ||
+          !/^v\d{1,3}\.\d{1,3}$/.test(version) || (await settingsRef.get()).data()?.killSwitch !== false) {
+        res.status(503).json({ error: "Meta draft handoff is disabled." }); return;
+      }
+      if (!req.rawBody || req.rawBody.length > 2048 || !req.is("application/json")) {
+        res.status(400).json({ error: "Invalid approval request." }); return;
+      }
+      const body: unknown = req.body;
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
+        res.status(400).json({ error: "Invalid approval request." }); return;
+      }
+      const approval = body as Record<string, unknown>;
+      const { id, digest } = approval;
+      if (Object.keys(approval).some(k => k !== "id" && k !== "digest") ||
+          typeof id !== "string" || !reelId.test(id) ||
+          typeof digest !== "string" || !/^[a-f0-9]{64}$/.test(digest)) {
+        res.status(400).json({ error: "Exact Reel approval is required." }); return;
+      }
+      const ref = db.collection("posts").doc(id);
+      const token = metaPageDraftToken.value();
+      // Verify the Page before claiming the draft. This GET cannot publish.
+      const pageResponse = await fetch("https://graph.facebook.com/" + version + "/me?fields=id", {
+        headers: { Authorization: "Bearer " + token }, redirect: "error", signal: AbortSignal.timeout(6000),
+      }).catch(() => null);
+      const pageIdentity = pageResponse?.ok ? await pageResponse.json().catch(() => null) : null;
+      if (pageIdentity?.id !== page) {
+        res.status(503).json({ error: "The Sevenfold Page credential could not be verified." }); return;
+      }
+      const post = await db.runTransaction(async tx => {
+        const current = (await tx.get(ref)).data() as PlannedPost | undefined;
+        if ((await tx.get(settingsRef)).data()?.killSwitch !== false || !approvedReel(current, id, digest) || !current?.videoUrl) return null;
+        tx.update(ref, { status: "facebook_drafting", metaDraftDigest: digest });
+        return { ...current, videoUrl: current.videoUrl };
+      });
+      if (!post) { res.status(409).json({ error: "Reel has changed or was already submitted." }); return; }
+      let videoId: string | undefined;
+      let status: "facebook_draft" | "draft_review" = "draft_review";
+      try {
+        const facebook = createProviders({ NODE_ENV: "production", FACEBOOK_DRAFT_ENABLED: "true", FACEBOOK_PAGE_ID: page,
+          FACEBOOK_GRAPH_VERSION: version, FACEBOOK_PAGE_ACCESS_TOKEN: token }, null).facebook!;
+        const started = await facebook.start();
+        if (!/^\d{5,32}$/.test(started.id)) throw new Error();
+        videoId = started.id;
+        if ((await settingsRef.get()).data()?.killSwitch !== false) throw new Error();
+        await facebook.draft(videoId, started.uploadUrl, post.videoUrl, post.theme, post.caption, post.aiGenerated === true);
+        status = "facebook_draft";
+      } catch { /* An uncertain attempt must be checked in Meta, not automatically retried. */ }
+      await db.runTransaction(async tx => {
+        const current = (await tx.get(ref)).data();
+        if (current?.status === "facebook_drafting" && current?.metaDraftDigest === digest) {
+          tx.update(ref, { status, ...(videoId ? { facebookVideoId: videoId } : {}) });
+        }
+      });
+      res.status(200).json({ status });
+      return;
+    }
     const transfers = db.collection("privatePhotoMetaTransfers");
     const enabled = metaPageDraftEnabled.value() === "true" &&
-      (await db.collection("settings").doc("main").get()).data()?.killSwitch === false;
+      metaPageDraftId.value() === "1502064836325065" && (await settingsRef.get()).data()?.killSwitch === false;
     const result = await handleMetaPageDraft({
-      method: req.method, path: req.path, raw: req.rawBody?.toString("utf8") ?? "",
+      method: req.method, path: req.path === "/dashboard/photo" ? "/handoff" : req.path,
+      raw: req.rawBody?.toString("utf8") ?? "", ownerApproved,
       approval: req.get("x-edtl-meta-draft-approval"),
     }, {
       pageId: metaPageDraftId.value(),

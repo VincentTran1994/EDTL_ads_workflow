@@ -76,3 +76,16 @@ test("replays and edits cannot overwrite a draft", async () => {
   }, rt)).status, 409);
   assert.equal(db.get(body.id)?.caption, body.caption);
 });
+
+test("only an explicitly final Facebook draft is queued, never private review artwork", async () => {
+  const { db, rt } = setup();
+  const send = (extra: object) => handlePrivatePhotoDraft({ ...valid, raw: JSON.stringify({ ...body, ...extra }) }, rt);
+  assert.equal((await send({ destination: "published" })).status, 400);
+  assert.equal((await send({ destination: "facebook_draft", caption: "Private review only" })).status, 400);
+  assert.equal(db.size, 0);
+  assert.equal((await send({ destination: "facebook_draft", caption: "Sevenfold paper supplies" })).status, 201);
+  assert.equal(db.get(body.id)?.metaAutoState, "queued");
+  const privateOnly = setup();
+  await handlePrivatePhotoDraft(valid, privateOnly.rt);
+  assert.equal(privateOnly.db.get(body.id)?.metaAutoState, undefined);
+});

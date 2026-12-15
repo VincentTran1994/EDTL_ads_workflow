@@ -471,7 +471,29 @@ export const campaignMetaDraftSync = onSchedule({
         refresh.status = post.is_published ? "published" : "pending_review";
         refresh.lastVerifiedAt = now;
         if (post.is_published) {
-          const insights = await graph(data.postId + "?fields=reactions.limit(0).summary(true),comments.limit(0).summary(true)").catch(() => null);
+          const [insights, media, clicks] = await Promise.all([
+            graph(data.postId + "?fields=reactions.limit(0).summary(true),comments.limit(0).summary(true)").catch(() => null),
+            graph(data.postId + "/insights?metric=post_media_view,post_total_media_view_unique&period=lifetime").catch(() => null),
+            graph(data.postId + "/insights?metric=post_clicks,post_clicks_by_type&period=lifetime").catch(() => null),
+          ]);
+          const metric = (report: unknown, name: string): unknown => {
+            const rows = (report as { data?: unknown[] } | null)?.data;
+            const row = Array.isArray(rows) ? rows.find(x => (x as { name?: string } | null)?.name === name) : null;
+            const values = (row as { values?: { value: unknown }[] } | null)?.values;
+            return Array.isArray(values) && values.length === 1 ? values[0]?.value : undefined;
+          };
+          const breakdown = metric(clicks, "post_clicks_by_type") as Record<string, unknown> | undefined;
+          for (const [field, value] of Object.entries({
+            views: metric(media, "post_media_view"),
+            uniqueViewers: metric(media, "post_total_media_view_unique"),
+            postClicks: metric(clicks, "post_clicks"),
+            linkClicks: breakdown?.["link clicks"],
+          })) {
+            if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) {
+              refresh[field] = value;
+              refresh[field + "VerifiedAt"] = now;
+            }
+          }
           for (const field of ["reactions", "comments"]) {
             const count = insights?.[field]?.summary?.total_count;
             if (Number.isSafeInteger(count) && count >= 0) {

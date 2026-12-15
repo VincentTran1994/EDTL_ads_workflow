@@ -254,6 +254,7 @@ jobs:
       id-token: write
     env:
       WIF_PROVIDER: ${{ vars.EDTL_ADS_META_DRAFT_WIF_PROVIDER }}
+      AUTO_ENABLED: ${{ vars.EDTL_ADS_META_AUTO_ENABLED }}
       HANDOFF_ENABLED: ${{ vars.EDTL_ADS_META_DRAFT_HANDOFF_ENABLED }}
       RUNTIME: campaign-meta-draft-runtime@edtl-ads.iam.gserviceaccount.com
       BUILDER: campaign-meta-draft-builder@edtl-ads.iam.gserviceaccount.com
@@ -262,6 +263,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$WIF_PROVIDER" =~ ^projects/619070741695/locations/global/workloadIdentityPools/[a-z0-9-]+/providers/[a-z0-9-]+$ ]]
+          [[ -z "$AUTO_ENABLED" || "$AUTO_ENABLED" == true || "$AUTO_ENABLED" == false ]]
           [[ -z "$HANDOFF_ENABLED" || "$HANDOFF_ENABLED" == true || "$HANDOFF_ENABLED" == false ]]
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -310,6 +312,34 @@ jobs:
             --runtime nodejs22 --source "$src" --entry-point campaignMetaDraft --trigger-http \
             --service-account "$RUNTIME" --build-service-account="projects/edtl-ads/serviceAccounts/$BUILDER" \
             --timeout 110s --max-instances 2 --update-env-vars "META_PAGE_DRAFT_ENABLED=${HANDOFF_ENABLED:-false}"
+      - name: Update the preconfigured private scheduler function
+        run: |
+          set -euo pipefail
+          gcloud functions describe campaignMetaDraftSync --gen2 --project edtl-ads --region us-central1 --format=json |
+            jq -e --arg runtime "$RUNTIME" --arg builder "$BUILDER" '
+              .state == "ACTIVE" and .buildConfig.entryPoint == "campaignMetaDraftSync"
+              and .serviceConfig.serviceAccountEmail == $runtime
+              and (.buildConfig.serviceAccount // "" | endswith("/serviceAccounts/" + $builder))
+              and .serviceConfig.environmentVariables.META_PAGE_DRAFT_PAGE_ID == "1502064836325065"
+              and (.serviceConfig.environmentVariables.META_PAGE_DRAFT_GRAPH_VERSION // "" | test("^v[0-9]+[.][0-9]+$"))
+              and (([.serviceConfig.secretEnvironmentVariables[]?
+                | select(.key == .secret and (.version | test("^[1-9][0-9]*$"))) | .key] | sort)
+                == ["META_PAGE_DRAFT_ACCESS_TOKEN", "META_PAGE_DRAFT_APPROVAL_KEY"])
+              and ((.serviceConfig.secretEnvironmentVariables // []) | length == 2)
+            ' >/dev/null
+          src="$(mktemp -d)"
+          mkdir "$src/lib"
+          cp functions/package.json functions/package-lock.json "$src/"
+          cp functions/lib/index.cjs "$src/lib/"
+          gcloud functions deploy campaignMetaDraftSync \
+            --quiet --gen2 --project edtl-ads --region us-central1 \
+            --runtime nodejs22 --source "$src" --entry-point campaignMetaDraftSync --trigger-http \
+            --service-account "$RUNTIME" --build-service-account="projects/edtl-ads/serviceAccounts/$BUILDER" \
+            --timeout 300s --max-instances 1 \
+            --update-env-vars "META_PAGE_DRAFT_ENABLED=${HANDOFF_ENABLED:-false},META_PAGE_DRAFT_AUTO_ENABLED=${AUTO_ENABLED:-false}"
+          uri="$(gcloud functions describe campaignMetaDraftSync --gen2 --project edtl-ads --region us-central1 --format='value(serviceConfig.uri)')"
+          code="$(curl --silent --show-error --max-time 20 --output /dev/null --write-out '%{http_code}' --request POST "$uri")"
+          [[ "$code" == 403 || "$code" == 401 ]]
       - name: Verify both routes reject anonymous requests without sending anything
         run: |
           set -euo pipefail

@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { onSchedule } from "firebase-functions/v2/scheduler";
+import { reelApprovalText } from "../../src/lib/meta-reel.ts";
 import { onRequest } from "firebase-functions/v2/https";
 import { defineSecret, defineString } from "firebase-functions/params";
 import { getApps, initializeApp } from "firebase-admin/app";
@@ -199,18 +202,24 @@ export const campaignMetaDraft = onRequest({
   cors: ["https://edtl-ads.web.app", "https://edtl-ads.firebaseapp.com"],
 }, async (req, res) => {
   res.set("Cache-Control", "no-store");
+  await runMetaDraft(req, (status, body) => { res.status(status).json(body); });
+});
+
+type MetaDraftRequest = { path: string; method: string; rawBody?: Buffer; body?: unknown;
+  get(name: string): string | undefined; is(type: string): string | false | null; };
+async function runMetaDraft(req: MetaDraftRequest, reply: (status: number, body: unknown) => void, trustedQueue = false) {
   try {
     const db = getFirestore();
     const settingsRef = db.collection("settings").doc("main");
     const browserRoute = req.path === "/dashboard/photo" || req.path === "/dashboard/reel";
-    let ownerApproved = false;
-    if (browserRoute) {
-      if (req.method !== "POST") { res.status(405).json({ error: "Use POST." }); return; }
+    let ownerApproved = trustedQueue && browserRoute;
+    if (browserRoute && !trustedQueue) {
+      if (req.method !== "POST") { reply(405, { error: "Use POST." }); return; }
       const token = /^Bearer ([A-Za-z0-9_.-]{1,8192})$/.exec(req.get("authorization") ?? "")?.[1];
-      if (!token) { res.status(401).json({ error: "Owner sign-in required." }); return; }
+      if (!token) { reply(401, { error: "Owner sign-in required." }); return; }
       const user = await getAuth().verifyIdToken(token).catch(() => null);
       if (!user?.email_verified || user.email !== "trancongvuit@gmail.com") {
-        res.status(403).json({ error: "Owner approval required." }); return;
+        reply(403, { error: "Owner approval required." }); return;
       }
       ownerApproved = true;
     }
@@ -219,21 +228,21 @@ export const campaignMetaDraft = onRequest({
       const version = metaPageDraftVersion.value();
       if (metaPageDraftEnabled.value() !== "true" || page !== "1502064836325065" ||
           !/^v\d{1,3}\.\d{1,3}$/.test(version) || (await settingsRef.get()).data()?.killSwitch !== false) {
-        res.status(503).json({ error: "Meta draft handoff is disabled." }); return;
+        reply(503, { error: "Meta draft handoff is disabled." }); return;
       }
       if (!req.rawBody || req.rawBody.length > 2048 || !req.is("application/json")) {
-        res.status(400).json({ error: "Invalid approval request." }); return;
+        reply(400, { error: "Invalid approval request." }); return;
       }
       const body: unknown = req.body;
       if (!body || typeof body !== "object" || Array.isArray(body)) {
-        res.status(400).json({ error: "Invalid approval request." }); return;
+        reply(400, { error: "Invalid approval request." }); return;
       }
       const approval = body as Record<string, unknown>;
       const { id, digest } = approval;
       if (Object.keys(approval).some(k => k !== "id" && k !== "digest") ||
           typeof id !== "string" || !reelId.test(id) ||
           typeof digest !== "string" || !/^[a-f0-9]{64}$/.test(digest)) {
-        res.status(400).json({ error: "Exact Reel approval is required." }); return;
+        reply(400, { error: "Exact Reel approval is required." }); return;
       }
       const ref = db.collection("posts").doc(id);
       const token = metaPageDraftToken.value();
@@ -243,7 +252,7 @@ export const campaignMetaDraft = onRequest({
       }).catch(() => null);
       const pageIdentity = pageResponse?.ok ? await pageResponse.json().catch(() => null) : null;
       if (pageIdentity?.id !== page) {
-        res.status(503).json({ error: "The Sevenfold Page credential could not be verified." }); return;
+        reply(503, { error: "The Sevenfold Page credential could not be verified." }); return;
       }
       const post = await db.runTransaction(async tx => {
         const current = (await tx.get(ref)).data() as PlannedPost | undefined;
@@ -251,7 +260,7 @@ export const campaignMetaDraft = onRequest({
         tx.update(ref, { status: "facebook_drafting", metaDraftDigest: digest });
         return { ...current, videoUrl: current.videoUrl };
       });
-      if (!post) { res.status(409).json({ error: "Reel has changed or was already submitted." }); return; }
+      if (!post) { reply(409, { error: "Reel has changed or was already submitted." }); return; }
       let videoId: string | undefined;
       let status: "facebook_draft" | "draft_review" = "draft_review";
       try {
@@ -270,7 +279,7 @@ export const campaignMetaDraft = onRequest({
           tx.update(ref, { status, ...(videoId ? { facebookVideoId: videoId } : {}) });
         }
       });
-      res.status(200).json({ status });
+      reply(200, { status, ...(videoId ? { videoId } : {}) });
       return;
     }
     const transfers = db.collection("privatePhotoMetaTransfers");
@@ -313,8 +322,106 @@ export const campaignMetaDraft = onRequest({
       send: draft => sendUnpublishedMetaPhoto(draft, metaPageDraftId.value(),
         metaPageDraftVersion.value(), metaPageDraftToken.value()),
     });
-    res.status(result.status).json(result.body);
+    reply(result.status, result.body);
   } catch {
-    res.status(500).json({ error: "Meta draft handoff could not be confirmed. Check Meta before retrying." });
+    reply(500, { error: "Meta draft handoff could not be confirmed. Check Meta before retrying." });
+  }
+}
+
+const metaDraftAuto = defineString("META_PAGE_DRAFT_AUTO_ENABLED", { default: "false" });
+const metaActivity = () => getFirestore().collection("metaDraftActivity");
+const validMetaId = (value: unknown): value is string => typeof value === "string" && /^\d{5,32}$/.test(value);
+
+export const campaignMetaDraftSync = onSchedule({
+  schedule: "every 15 minutes",
+  region: "us-central1",
+  serviceAccount: "campaign-meta-draft-runtime@edtl-ads.iam.gserviceaccount.com",
+  secrets: [metaPageDraftToken, metaPageDraftApproval],
+  maxInstances: 1,
+  timeoutSeconds: 300,
+  retryCount: 0,
+}, async () => {
+  const page = metaPageDraftId.value(), version = metaPageDraftVersion.value();
+  if (metaDraftAuto.value() !== "true" || metaPageDraftEnabled.value() !== "true" ||
+      page !== "1502064836325065" || !/^v\d{1,3}\.\d{1,3}$/.test(version)) return;
+  const db = getFirestore();
+  const graph = async (path: string) => {
+    const response = await fetch("https://graph.facebook.com/" + version + "/" + path, {
+      headers: { Authorization: "Bearer " + metaPageDraftToken.value() },
+      redirect: "error", signal: AbortSignal.timeout(6500),
+    });
+    if (!response.ok) throw new Error("Meta read not available.");
+    return await response.json();
+  };
+  if ((await graph("me?fields=id")).id !== page) throw new Error("Meta Page identity did not match.");
+  const paused = (await db.collection("settings").doc("main").get()).data()?.killSwitch !== false;
+  if (!paused) {
+    for (const kind of ["photo", "reel"] as const) {
+      const pending = await db.collection(kind === "photo" ? "privatePhotoDrafts" : "posts")
+        .where("metaAutoState", "==", "queued").limit(1).get();
+      for (const saved of pending.docs) {
+        const data = saved.data();
+        const digest = kind === "photo" ? data.digest : createHash("sha256")
+          .update(reelApprovalText({ ...data, id: saved.id } as PlannedPost)).digest("hex");
+        const body = { id: saved.id, digest };
+        let result: { code: number; body: Record<string, unknown> } = { code: 500, body: {} };
+        await runMetaDraft({
+          path: "/dashboard/" + kind, method: "POST", body, rawBody: Buffer.from(JSON.stringify(body)),
+          get: () => undefined, is: () => "application/json",
+        }, (code, value) => { result = { code, body: (value ?? {}) as Record<string, unknown> }; }, true);
+        if (result.code === 503) continue;
+        const r = result.body;
+        const review = r.status === "unpublished_post" || r.status === "facebook_draft";
+        const now = Date.now();
+        const record = {
+          kind, sourceId: saved.id, status: review ? "pending_review" : "needs_attention",
+          ...(typeof r.postId === "string" && r.postId.startsWith(page + "_") &&
+            validMetaId(r.postId.slice(page.length + 1)) ? { postId: r.postId } : {}),
+          ...(validMetaId(r.videoId) ? { videoId: r.videoId } : {}),
+          updatedAt: now, nextCheckAt: review ? now : null,
+        };
+        const batch = db.batch();
+        batch.set(metaActivity().doc(kind + "-" + saved.id), record);
+        batch.update(saved.ref, { metaAutoState: "processed" });
+        await batch.commit();
+      }
+    }
+  }
+  const pendingReads = await metaActivity().where("nextCheckAt", ">", 0).where("nextCheckAt", "<=", Date.now())
+    .orderBy("nextCheckAt").limit(6).get();
+  const reelList = pendingReads.docs.some(d => validMetaId(d.data().videoId))
+    ? await graph(page + "/video_reels?fields=id,permalink_url&limit=50").catch(() => null) : null;
+  for (const item of pendingReads.docs) {
+    const data = item.data(), now = Date.now();
+    const refresh: Record<string, unknown> = { nextCheckAt: now + 60 * 60_000, lastSyncAttemptAt: now };
+    try {
+      if (typeof data.postId === "string" && data.postId.startsWith(page + "_") &&
+          validMetaId(data.postId.slice(page.length + 1))) {
+        const post = await graph(data.postId + "?fields=id,is_published");
+        if (post.id !== data.postId || typeof post.is_published !== "boolean") throw new Error("Status not confirmed.");
+        refresh.status = post.is_published ? "published" : "pending_review";
+        refresh.lastVerifiedAt = now;
+        if (post.is_published) {
+          const insights = await graph(data.postId + "?fields=reactions.limit(0).summary(true),comments.limit(0).summary(true)").catch(() => null);
+          for (const field of ["reactions", "comments"]) {
+            const count = insights?.[field]?.summary?.total_count;
+            if (Number.isSafeInteger(count) && count >= 0) {
+              refresh[field] = count;
+              refresh[field + "VerifiedAt"] = now;
+            }
+          }
+        }
+      } else if (validMetaId(data.videoId)) {
+        const reel = Array.isArray(reelList?.data) ? reelList.data.find((e: { id?: string }) => e.id === data.videoId) : null;
+        if (!reel) throw new Error("Not confirmed in Meta's recent published Reels.");
+        refresh.status = "published";
+        refresh.lastVerifiedAt = now;
+      } else {
+        refresh.nextCheckAt = null;
+      }
+    } catch { refresh.syncUnconfirmed = true; }
+    if (refresh.lastVerifiedAt) refresh.syncUnconfirmed = false;
+    if (refresh.status && refresh.status !== data.status) refresh.updatedAt = now;
+    await item.ref.update(refresh);
   }
 });

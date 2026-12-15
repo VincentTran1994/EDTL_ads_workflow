@@ -31,7 +31,7 @@ export default function Briefs({ briefs, posts, onEdit, onDecide }: Props) {
         Campaign briefs ({briefs.filter((b) => b.status === "draft").length} awaiting review)
       </h2>
       <p className="mb-3 text-xs text-zinc-500">
-        HeyGen MCP videos play directly from HeyGen for owner review. Assistant campaigns do not enter the legacy generation worker. Paid-ad launch is disabled.
+        Open a brief to review campaign details, edit the proposal, or request changes. Approving the brief does not send it to Facebook.
       </p>
       {briefs.length === 0 ? (
         <p className="text-sm text-zinc-500">No briefs yet. Assistants submit them through the intake API.</p>

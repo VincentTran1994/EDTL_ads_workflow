@@ -9,7 +9,7 @@ import {
 } from "firebase/auth";
 import { app } from "./firebase";
 import { DEFAULT_SETTINGS } from "./types";
-import type { LogRecord, PlannedPost, Settings } from "./types";
+import type { MetaActivity, LogRecord, PlannedPost, Settings } from "./types";
 import { SAMPLE_POSTS } from "./sample-data";
 import type { CampaignBrief } from "./brief";
 import type { AuditAction, BriefStatus, CampaignBriefRecord } from "./campaign";
@@ -36,6 +36,8 @@ export function useDashboardData(enabled: boolean) {
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [posts, setPosts] = useState<PlannedPost[]>([]);
   const [logs, setLogs] = useState<LogRecord[]>([]);
+  const [metaActivity, setMetaActivity] = useState<MetaActivity[]>([]);
+  const [metaReadError, setMetaReadError] = useState(false);
   const [briefs, setBriefs] = useState<CampaignBriefRecord[]>([]);
   const [error, setError] = useState<string | null>(null);
 
@@ -52,6 +54,9 @@ export function useDashboardData(enabled: boolean) {
       onSnapshot(query(collection(db, "logs"), orderBy("createdAt", "desc"), limit(50)), (s) => {
         setLogs(s.docs.map((d) => d.data() as LogRecord));
       }, onErr),
+      onSnapshot(query(collection(db, "metaDraftActivity"), orderBy("updatedAt", "desc"), limit(30)),
+        s => { setMetaActivity(s.docs.map(d => d.data() as MetaActivity)); setMetaReadError(false); },
+        () => setMetaReadError(true)),
       onSnapshot(query(collection(db, "campaignBriefs"), orderBy("createdAt", "desc"), limit(100)), (s) => {
         setBriefs(s.docs.map((d) => d.data() as CampaignBriefRecord));
       }, onErr),
@@ -60,7 +65,7 @@ export function useDashboardData(enabled: boolean) {
   }, [enabled]);
 
   return {
-    settings, posts, logs, briefs, error,
+    settings, posts, logs, briefs, error, metaActivity, metaReadError,
     /** Owner edit of the brief content. Status is unchanged; every change is audited. */
     editBrief: (id: string, brief: CampaignBrief) =>
       updateDoc(doc(db, "campaignBriefs", id), {

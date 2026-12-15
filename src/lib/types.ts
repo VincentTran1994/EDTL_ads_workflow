@@ -55,6 +55,16 @@ export interface MetaActivity {
   status: "pending_review" | "published" | "needs_attention";
   lastVerifiedAt?: number;
   syncUnconfirmed?: boolean;
+  views?: number;
+  uniqueViewers?: number;
+  postClicks?: number;
+  linkClicks?: number;
+  viewsVerifiedAt?: number;
+  uniqueViewersVerifiedAt?: number;
+  postClicksVerifiedAt?: number;
+  linkClicksVerifiedAt?: number;
+  reactionsVerifiedAt?: number;
+  commentsVerifiedAt?: number;
   reactions?: number;
   comments?: number;
 }

@@ -46,6 +46,11 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    match /metaDraftActivity/{id} {
+      allow read: if isOwner();
+      allow write: if false;
+    }
+
     // Organic photo drafts and dispatch state are server-owned.
     match /socialPhotoDrafts/{id} {
       allow read: if isOwner();

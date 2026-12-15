@@ -89,6 +89,12 @@ export const campaignRead = onRequest({
   const campaigns = () => getFirestore().collection("campaignBriefs");
   const outcome = await handleCampaignRead(req.method, req.get("x-edtl-read-token"),
     req.rawBody?.toString("utf8") ?? "", campaignReadTokenHash.value(), {
+      async getFacebookActivity() {
+        const snap = await getFirestore().collection("metaDraftActivity").orderBy("updatedAt", "desc").limit(30)
+          .select("kind", "sourceId", "status", "lastVerifiedAt", "syncUnconfirmed", "reactions",
+            "reactionsVerifiedAt", "comments", "commentsVerifiedAt").get();
+        return snap.docs.map(d => d.data());
+      },
       async countDrafts() {
         return (await campaigns().where("status", "==", "draft").count().get()).data().count;
       },

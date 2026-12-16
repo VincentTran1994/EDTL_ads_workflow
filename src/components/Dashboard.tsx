@@ -2,10 +2,10 @@
 
 import { useState, type FormEvent } from "react";
 import { useAuth, useDashboardData } from "@/lib/data";
-import Briefs from "./Briefs";
+import Briefs, { VideoPreview } from "./Briefs";
 import PhotoDrafts from "./PhotoDrafts";
 import MetaDraftAction, { metaBusinessSuite } from "./MetaDraftAction";
-import { reelApprovalText, validReelVideoUrl } from "@/lib/meta-reel";
+import { hasReelVideo, reelApprovalText, validReelVideoUrl } from "@/lib/meta-reel";
 
 const badge: Record<string, string> = {
   planned: "bg-zinc-200 text-zinc-800",
@@ -99,7 +99,7 @@ function Panels({ onSignOut }: { onSignOut: () => void }) {
   const facebookDrafts = posts.filter((p) => p.generateVideo &&
     ["planned", "rendering", "video_failed", "awaiting_approval", "facebook_drafting", "facebook_draft", "draft_review"].includes(p.status));
   const waitingBriefs = data.briefs.filter((brief) => brief.status === "draft").length;
-  const readyReels = facebookDrafts.filter((post) => post.status === "awaiting_approval" && post.videoUrl && post.caption.trim()).length;
+  const readyReels = facebookDrafts.filter((post) => post.status === "awaiting_approval" && hasReelVideo(post) && post.caption.trim()).length;
   const plan = posts.filter((p) => p.horizon <= horizon);
 
   return (
@@ -189,8 +189,11 @@ function Panels({ onSignOut }: { onSignOut: () => void }) {
             <div className="flex items-center justify-between gap-2"><strong>{p.theme}</strong><Badge value={p.status} /></div>
             <p className="mt-2">{p.caption}</p>
             {p.videoUrl && <video className="mt-3 max-h-72 w-full rounded bg-zinc-900" controls playsInline preload="metadata" src={p.videoUrl} />}
+            {p.storedVideo && data.briefs.filter(b => b.id === p.briefId && b.video?.objectName === p.storedVideo?.objectName &&
+                b.video?.generation === p.storedVideo?.generation).map(b => b.video &&
+              <VideoPreview key={b.video.providerVideoId} campaignId={b.id} video={b.video} />)}
             {p.facebookVideoId && <p className="mt-2 text-xs text-zinc-600">Facebook video ID: {p.facebookVideoId}</p>}
-            {p.status === "awaiting_approval" && p.videoUrl && validReelVideoUrl(p.videoUrl) && p.caption.trim() &&
+            {p.status === "awaiting_approval" && hasReelVideo(p) && p.caption.trim() &&
               <MetaDraftAction kind="reel" id={p.id} disabledReason={settings.killSwitch ? "Meta handoff is paused." : undefined}
                 digest={async () => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",
                   new TextEncoder().encode(reelApprovalText(p))))).map(b => b.toString(16).padStart(2, "0")).join("")} />}

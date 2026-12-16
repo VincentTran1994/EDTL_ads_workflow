@@ -11,6 +11,7 @@ import type { PlannedPost } from "../../src/lib/types.ts";
 import { FieldPath, getFirestore } from "firebase-admin/firestore";
 import { FirestoreIntakeStore } from "../../server/intake/firestore-store.ts";
 import { handleIntake, INTAKE_PATH, MAX_BODY_BYTES } from "../../server/intake/handler.ts";
+import { reviewStoredVideo, resolveStoredVideo } from "./video-storage.ts";
 import { handleCampaignMcp } from "./mcp.ts";
 
 import { handleCampaignRead } from "./campaign-read.ts";
@@ -34,6 +35,19 @@ export const campaignIntake = onRequest({
   const path = req.path === INTAKE_PATH ? req.path : req.path.replace(/^\/campaignIntake/, "");
   if (req.method === "GET" && path === "/healthz") {
     res.status(200).json({ ok: true });
+    return;
+  }
+  if (path === "/dashboard/rendered-video") {
+    const origin = req.get("origin");
+    if (origin !== "https://edtl-ads.web.app" && origin !== "https://edtl-ads.firebaseapp.com") { res.sendStatus(403); return; }
+    res.set("Access-Control-Allow-Origin", origin).set("Vary", "Origin").set("Access-Control-Allow-Headers", "Authorization, Content-Type").set("Access-Control-Allow-Methods", "POST");
+    if (req.method === "OPTIONS") { res.sendStatus(204); return; }
+    if (req.method !== "POST" || !req.is("application/json") || (req.rawBody?.length ?? 0) > 1024) { res.sendStatus(400); return; }
+    const bearer = /^Bearer ([A-Za-z0-9_.-]{1,8192})$/.exec(req.get("authorization") ?? "")?.[1];
+    const user = bearer ? await getAuth().verifyIdToken(bearer).catch(() => null) : null;
+    if (!user?.email_verified || user.email !== "trancongvuit@gmail.com") { res.sendStatus(403); return; }
+    try { res.json({playbackUrl: await reviewStoredVideo(req.body?.campaignId)}); }
+    catch { res.sendStatus(404); }
     return;
   }
   const raw = req.rawBody?.toString("utf8") ?? "";
@@ -326,9 +340,9 @@ async function runMetaDraft(req: MetaDraftRequest, reply: (status: number, body:
       }
       const post = await db.runTransaction(async tx => {
         const current = (await tx.get(ref)).data() as PlannedPost | undefined;
-        if ((await tx.get(settingsRef)).data()?.killSwitch !== false || !approvedReel(current, id, digest) || !current?.videoUrl) return null;
+        if ((await tx.get(settingsRef)).data()?.killSwitch !== false || !approvedReel(current, id, digest) || !current) return null;
         tx.update(ref, { status: "facebook_drafting", metaDraftDigest: digest });
-        return { ...current, videoUrl: current.videoUrl };
+        return current;
       });
       if (!post) { reply(409, { error: "Reel has changed or was already submitted." }); return; }
       let videoId: string | undefined;
@@ -336,11 +350,13 @@ async function runMetaDraft(req: MetaDraftRequest, reply: (status: number, body:
       try {
         const facebook = createProviders({ NODE_ENV: "production", FACEBOOK_DRAFT_ENABLED: "true", FACEBOOK_PAGE_ID: page,
           FACEBOOK_GRAPH_VERSION: version, FACEBOOK_PAGE_ACCESS_TOKEN: token }, null).facebook!;
+        const videoUrl = post.storedVideo ? await resolveStoredVideo(post.storedVideo) : post.videoUrl;
+        if (!videoUrl) throw new Error("Missing Reel media");
         const started = await facebook.start();
         if (!/^\d{5,32}$/.test(started.id)) throw new Error();
         videoId = started.id;
         if ((await settingsRef.get()).data()?.killSwitch !== false) throw new Error();
-        await facebook.draft(videoId, started.uploadUrl, post.videoUrl, post.theme, post.caption, post.aiGenerated === true);
+        await facebook.draft(videoId, started.uploadUrl, videoUrl, post.theme, post.caption, post.aiGenerated === true);
         status = "facebook_draft";
       } catch { /* An uncertain attempt must be checked in Meta, not automatically retried. */ }
       await db.runTransaction(async tx => {

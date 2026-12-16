@@ -35,3 +35,10 @@ test("preview MCP can save a draft; REST remains authenticated", async () => {
   assert.equal(rest.status, 401);
   assert.equal((await handleCampaignMcp("POST", {}, body, tokens, store, after)).status, 401);
 });
+test("rendered upload tools require a real intake token and validate IDs before cloud access", async () => {
+  const auth = {"x-edtl-intake-token":"test-token-0123456789abcdef"};
+  const listed = await handleCampaignMcp("POST", auth, request(5,"tools/list"), tokens, store, after);
+  assert.ok(result(listed).tools.some(t => t.name === "beginRenderedUpload"));
+  const invalid = await handleCampaignMcp("POST", auth, request(6,"tools/call",{name:"beginRenderedUpload",arguments:{campaignId:"../other",bytes:50}}), tokens, store, after);
+  assert.equal(result(invalid).isError,true);
+});

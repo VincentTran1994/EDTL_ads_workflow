@@ -1,12 +1,8 @@
-# EDTL Facebook approvals
+# EDTL Facebook drafts
 
-**Photos:** In EDTL Ads, open **Photo drafts → Add a photo draft**, choose a PNG/JPEG up to 512 KB, and enter a caption. **Save private draft** keeps it in EDTL; **Save for approval** makes it eligible without sending anything. The signed-in owner opens **Review for publishing**, checks the exact image and caption, then clicks **Approve & publish now**. That creates one organic public Page photo, not a Meta draft. No boosting, ad spend, or posting on other Pages. The owner may approve photos staged by the authenticated intake API using `destination: "facebook_photo"`. The former `facebook_draft` intake parameter is a compatibility alias for **save for EDTL approval**, never automatic upload. Old private previews, diagnostics, and existing unpublished-photo transfer results do not get migrated or reinvoked.
+EDTL is the first approval. Nothing becomes public until you publish in Meta Business Suite.
 
-**Reels:** Save a final finished video and caption in EDTL. The 15-minute job sends it as an unpublished Reel draft without an EDTL approval click. The owner reviews and publishes in **Meta Business Suite**. The scheduler does not send photos and cannot invoke the public photo action. The hosted Reel submission still requires a supported video URL; uploading a still photo does not convert it to a Reel.
-
-## Operating controls
-
-- Keyless GitHub production release uses the existing (draft) app runtime and scoped Page credential already configured for the Sevenfold Page. Photo public posting has a distinct opt-in: set **EDTL_ADS_DASHBOARD_PHOTO_PUBLISH_ENABLED=true** in the GitHub environment **edtl-ads-meta-drafts-production** only when the approved merge is ready for production. A missing variable is false. The separate Reel flags remain independent.
-- Every send or publish requires the emergency pause to be off. Photo approvals require the existing verified Firebase owner session and exact image/caption digest, with a transactional claim before any public request. The browser cannot post to Meta directly and cannot choose a Page. The scheduler only has the unpublished Reel path.
-- An uncertain Meta response stays claimed and visible for manual inspection. Never retry automatically. Only a verified public Meta post is labeled **Published** after owner approval. The production CI verifies owner protection without writing public content.
-- Verify owner draft staging and inspect the published-status UI in production; use a real public post only when the owner chooses and approves that asset. Do not use a diagnostic, holiday preview, or existing draft for validation.
+- **Reels:** Save the finished video and caption, review both in EDTL, and choose **Send draft to Facebook**. This sends the exact reviewed version as an unpublished Reel. The scheduled worker can render and refresh status but does not forward unapproved Reels.
+- **Photos:** Save the exact photo and caption for EDTL review. The draft-only Meta photo pilot is off. Meta’s API can accept unpublished photos without creating an editable Business Suite draft; EDTL does not count that as a successful handoff. Until a test proves that an EDTL photo shows up under Business Suite Drafts and can be published there, create the photo draft directly in Business Suite from the reviewed image and caption.
+- The previous public photo endpoints and automatic publication are disabled in this release. Existing posts and drafts are not changed.
+- Check Business Suite before retrying an uncertain transfer. There is no fallback that makes a public post, schedules a post, boosts it, or spends money.

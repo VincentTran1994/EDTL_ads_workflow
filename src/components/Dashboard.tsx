@@ -4,8 +4,8 @@ import { useState, type FormEvent } from "react";
 import { useAuth, useDashboardData } from "@/lib/data";
 import Briefs from "./Briefs";
 import PhotoDrafts from "./PhotoDrafts";
-import { metaBusinessSuite } from "./MetaDraftAction";
-import { validReelVideoUrl } from "@/lib/meta-reel";
+import MetaDraftAction, { metaBusinessSuite } from "./MetaDraftAction";
+import { reelApprovalText, validReelVideoUrl } from "@/lib/meta-reel";
 
 const badge: Record<string, string> = {
   planned: "bg-zinc-200 text-zinc-800",
@@ -88,7 +88,7 @@ function Panels({ onSignOut }: { onSignOut: () => void }) {
       if (!title || !caption) throw new Error("Add a Reel title and caption before saving.");
       const url = String(fields.get("videoUrl") ?? "").trim();
       if (!validReelVideoUrl(url)) throw new Error("Use a supported HeyGen video link for automatic Facebook drafting.");
-      if (/private review only|not a live offer|offer not active/i.test(caption)) throw new Error("Private-review captions cannot be queued for Facebook.");
+      if (/private review only|not a live offer|offer not active/i.test(caption)) throw new Error("Private-review captions cannot be ready for EDTL review.");
       await data.addVideoTopic(title, Number(fields.get("day")), url, caption,
         fields.get("aiGenerated") === "on");
       form.reset();
@@ -99,8 +99,7 @@ function Panels({ onSignOut }: { onSignOut: () => void }) {
   const facebookDrafts = posts.filter((p) => p.generateVideo &&
     ["planned", "rendering", "video_failed", "awaiting_approval", "facebook_drafting", "facebook_draft", "draft_review"].includes(p.status));
   const waitingBriefs = data.briefs.filter((brief) => brief.status === "draft").length;
-  const readyReels = facebookDrafts.filter((post) => post.status === "awaiting_approval" && post.videoUrl && post.caption.trim() &&
-    post.metaAutoState === "queued").length;
+  const readyReels = facebookDrafts.filter((post) => post.status === "awaiting_approval" && post.videoUrl && post.caption.trim()).length;
   const plan = posts.filter((p) => p.horizon <= horizon);
 
   return (
@@ -119,16 +118,16 @@ function Panels({ onSignOut }: { onSignOut: () => void }) {
           <strong className="block">Campaign inbox</strong>{waitingBriefs} awaiting review
         </a>
         <a className="rounded-lg border bg-white p-3 text-sm hover:border-zinc-500" href="#photo-inbox">
-          <strong className="block">Photo drafts</strong>Review, approve, and publish
+          <strong className="block">Photo drafts</strong>Review and send draft
         </a>
         <a className="rounded-lg border bg-white p-3 text-sm hover:border-zinc-500" href="#reel-inbox">
           <strong className="block">Reel drafts</strong>{readyReels} queued for Facebook
         </a>
         <a className="rounded-lg border bg-white p-3 text-sm hover:border-zinc-500" href={metaBusinessSuite} target="_blank" rel="noreferrer">
-          <strong className="block">Meta Business Suite ↗</strong>Review and publish Reels
+          <strong className="block">Meta Business Suite ↗</strong>Review and publish drafts
         </a>
       </nav>
-      <p className="text-sm text-zinc-600">Photos publish after you approve them here. Finished Reels go to Meta Business Suite automatically as unpublished drafts.</p>
+      <p className="text-sm text-zinc-600">Approve the exact photo or Reel here to send an unpublished draft. Publish only in Meta Business Suite.</p>
       <Card title="Facebook activity">
         {data.metaReadError ? <p className="text-sm">Facebook activity is not available yet.</p> : data.metaActivity.length === 0
           ? <p className="text-sm text-zinc-600">No Facebook activity recorded yet.</p>
@@ -152,7 +151,7 @@ function Panels({ onSignOut }: { onSignOut: () => void }) {
       {actionError && <p role="alert" className="text-sm text-red-700">{actionError}</p>}
       <div id="save-reel" className="scroll-mt-4">
       <Card title="Save a Reel draft">
-        <p className="mb-3 text-sm text-zinc-600">Save a finished video and caption to queue an unpublished Facebook draft. This will not publish it.</p>
+        <p className="mb-3 text-sm text-zinc-600">Save a finished video and caption for EDTL review. Nothing goes to Meta until you approve.</p>
         <form onSubmit={addTopic} className="flex flex-wrap items-end gap-3 text-sm">
           <label className="flex min-w-52 flex-1 flex-col gap-1">
             Reel title
@@ -191,8 +190,10 @@ function Panels({ onSignOut }: { onSignOut: () => void }) {
             <p className="mt-2">{p.caption}</p>
             {p.videoUrl && <video className="mt-3 max-h-72 w-full rounded bg-zinc-900" controls playsInline preload="metadata" src={p.videoUrl} />}
             {p.facebookVideoId && <p className="mt-2 text-xs text-zinc-600">Facebook video ID: {p.facebookVideoId}</p>}
-            {p.metaAutoState === "queued" && <p className="mt-2">Queued for Facebook draft transfer.</p>}
-            {p.status === "awaiting_approval" && p.videoUrl && !p.metaAutoState && <p className="mt-2">Saved before automatic forwarding. Save a new final version to queue it.</p>}
+            {p.status === "awaiting_approval" && p.videoUrl && validReelVideoUrl(p.videoUrl) && p.caption.trim() &&
+              <MetaDraftAction kind="reel" id={p.id} disabledReason={settings.killSwitch ? "Meta handoff is paused." : undefined}
+                digest={async () => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",
+                  new TextEncoder().encode(reelApprovalText(p))))).map(b => b.toString(16).padStart(2, "0")).join("")} />}
             {p.status === "planned" && <p className="mt-2">Waiting for a finished video. Save the finished video and caption as a Reel draft before sending.</p>}
             {p.status === "facebook_drafting" && <p className="mt-2">Sending or awaiting confirmation. Check Meta before retrying.</p>}
             {p.status === "facebook_draft" && <p className="mt-2">Meta accepted the handoff. Verify the unpublished draft and publish manually in <a className="underline" href={metaBusinessSuite} target="_blank" rel="noreferrer">Meta Business Suite</a>.</p>}

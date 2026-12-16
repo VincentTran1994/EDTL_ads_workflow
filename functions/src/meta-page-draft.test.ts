@@ -212,7 +212,7 @@ test("chat draft sender dry runs both formats without a key or dispatch", async 
   const script = fileURLToPath(new URL("../../scripts/send-approved-meta-draft.mjs", import.meta.url));
   for (const kind of ["photo", "reel"]) {
     const result = spawnSync(process.execPath, [script, "--kind", kind, "--id", "draft-1",
-      "--digest", "a".repeat(64), "--approval-ref", "verified-chat-event-1"], { encoding: "utf8", env: {} });
+      "--digest", "a".repeat(64), "--approval-ref", "verified-chat-event-1"], { encoding: "utf8", env: { NODE_ENV: "test" } });
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(JSON.parse(result.stdout), { mode: "dry_run", kind, id: "draft-1", pageId: "1502064836325065", sent: false });
   }

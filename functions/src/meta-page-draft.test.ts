@@ -217,3 +217,17 @@ test("chat draft sender dry runs both formats without a key or dispatch", async 
     assert.deepEqual(JSON.parse(result.stdout), { mode: "dry_run", kind, id: "draft-1", pageId: "1502064836325065", sent: false });
   }
 });
+
+test("Page credential health distinguishes Meta codes and rejects unknown identity", async () => {
+  const { classifyMetaIdentity, checkMetaIdentity, metaHealthLabels } = await import("../../src/lib/meta-health.ts");
+  const expected = "1502064836325065";
+  assert.equal(classifyMetaIdentity(200, { id: expected }, expected), "healthy");
+  assert.equal(classifyMetaIdentity(200, { id: "123456" }, expected), "wrong_page");
+  assert.equal(classifyMetaIdentity(400, { error: { code: 190, message: "sensitive-token" } }, expected), "credential_invalid");
+  assert.equal(classifyMetaIdentity(400, { error: { code: 10 } }, expected), "permissions");
+  assert.equal(classifyMetaIdentity(503, { error: { code: 10 } }, expected), "transient");
+  assert.equal(classifyMetaIdentity(400, { error: { code: 613 } }, expected), "transient");
+  assert.equal(Object.values(metaHealthLabels).join(" ").includes("sensitive-token"), false);
+  const requester: typeof fetch = async () => { throw new Error("sensitive-token"); };
+  assert.equal(await checkMetaIdentity(expected, "v27.0", "test-token", requester), "transient");
+});

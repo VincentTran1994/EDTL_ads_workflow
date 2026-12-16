@@ -1,3 +1,4 @@
+import { checkMetaIdentity, metaHealthLabels, type MetaHealth } from "../../src/lib/meta-health.ts";
 import { verifyDraftApproval } from "./chat-draft-approval.ts";
 import { createHash } from "node:crypto";
 import { onSchedule } from "firebase-functions/v2/scheduler";
@@ -346,14 +347,12 @@ async function runMetaDraft(req: MetaDraftRequest, reply: (status: number, body:
       }
       const ref = db.collection("posts").doc(id);
       const token = metaPageDraftToken.value();
-      // Verify the Page before claiming the draft. This GET cannot publish.
-      const pageResponse = await fetch("https://graph.facebook.com/" + version + "/me?fields=id", {
-        headers: { Authorization: "Bearer " + token }, redirect: "error", signal: AbortSignal.timeout(6000),
-      }).catch(() => null);
-      const pageIdentity = pageResponse?.ok ? await pageResponse.json().catch(() => null) : null;
-      if (pageIdentity?.id !== page) {
-        reply(503, { error: "The Sevenfold Page credential could not be verified." }); return;
+      const snapshot = (await ref.get()).data() as PlannedPost | undefined;
+      if (!approvedReel(snapshot, id, digest)) {
+        reply(409, { error: "Reel has changed or was already submitted." }); return;
       }
+      const health = await recordMetaIdentity(page, version, token);
+      if (health !== "healthy") { reply(503, { error: metaHealthLabels[health] }); return; }
       const post = await db.runTransaction(async tx => {
         const current = (await tx.get(ref)).data() as PlannedPost | undefined;
         const reused = nonceRef ? (await tx.get(nonceRef)).exists : false;
@@ -398,6 +397,12 @@ async function runMetaDraft(req: MetaDraftRequest, reply: (status: number, body:
 
 const metaDraftAuto = defineString("META_PAGE_DRAFT_AUTO_ENABLED", { default: "false" });
 const metaActivity = () => getFirestore().collection("metaDraftActivity");
+async function recordMetaIdentity(page: string, version: string, token: string): Promise<MetaHealth> {
+  const credentialHealth = await checkMetaIdentity(page, version, token);
+  await metaActivity().doc("connection").set({ kind: "connection", sourceId: "sevenfold",
+    credentialHealth, updatedAt: Date.now() });
+  return credentialHealth;
+}
 const validMetaId = (value: unknown): value is string => typeof value === "string" && /^\d{5,32}$/.test(value);
 
 export const campaignMetaDraftSync = onSchedule({
@@ -421,7 +426,7 @@ export const campaignMetaDraftSync = onSchedule({
     if (!response.ok) throw new Error("Meta read not available.");
     return await response.json();
   };
-  if ((await graph("me?fields=id")).id !== page) throw new Error("Meta Page identity did not match.");
+  if (await recordMetaIdentity(page, version, metaPageDraftToken.value()) !== "healthy") return;
   const pendingReads = await metaActivity().where("nextCheckAt", ">", 0).where("nextCheckAt", "<=", Date.now())
     .orderBy("nextCheckAt").limit(6).get();
   const reelList = pendingReads.docs.some(d => validMetaId(d.data().videoId))

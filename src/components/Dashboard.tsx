@@ -1,5 +1,6 @@
 "use client";
 
+import { metaHealthLabels } from "@/lib/meta-health";
 import { useState, type FormEvent } from "react";
 import { useAuth, useDashboardData } from "@/lib/data";
 import Briefs, { VideoPreview } from "./Briefs";
@@ -131,7 +132,13 @@ function Panels({ onSignOut }: { onSignOut: () => void }) {
       <Card title="Facebook activity">
         {data.metaReadError ? <p className="text-sm">Facebook activity is not available yet.</p> : data.metaActivity.length === 0
           ? <p className="text-sm text-zinc-600">No Facebook activity recorded yet.</p>
-          : <ul className="divide-y text-sm">{data.metaActivity.map(item => (
+          : <ul className="divide-y text-sm">{data.metaActivity.map(item => item.kind === "connection" ? (
+            <li key="sevenfold-connection" className="space-y-1 py-2">
+              <strong>Sevenfold Page connection</strong>
+              <p>{item.credentialHealth ? metaHealthLabels[item.credentialHealth] : "Not checked yet."}</p>
+              {item.updatedAt && <p className="text-zinc-600">Checked {new Date(item.updatedAt).toLocaleString()}</p>}
+            </li>
+          ) : (
             <li key={item.kind + item.sourceId} className="space-y-1 py-2">
               <strong>{item.kind === "photo" ? "Photo" : "Reel"}</strong>{" · "}
               {item.status === "published" ? "Published on Facebook" : item.status === "pending_review" ? "Unpublished · review in Meta" : "Check in Meta"}

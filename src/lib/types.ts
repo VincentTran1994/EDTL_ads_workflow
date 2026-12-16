@@ -1,3 +1,4 @@
+import type { MetaHealth } from "./meta-health";
 export type PlanHorizon = 30 | 60 | 90;
 export type Platform = "facebook" | "instagram" | "tiktok";
 export type RunStep = "plan" | "script" | "video" | "approval" | "post" | "cleanup";
@@ -52,7 +53,9 @@ export interface LogRecord {
 
 export interface MetaActivity {
   sourceId: string;
-  kind: "photo" | "reel";
+  kind: "photo" | "reel" | "connection";
+  credentialHealth?: MetaHealth;
+  updatedAt?: number;
   status: "pending_review" | "published" | "needs_attention";
   lastVerifiedAt?: number;
   syncUnconfirmed?: boolean;

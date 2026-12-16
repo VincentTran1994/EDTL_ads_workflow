@@ -148,3 +148,15 @@ test("dashboard photo authorization is server-provided, not a request body field
   const payload = JSON.parse(x.req.raw);
   assert.equal((await handleMetaPageDraft({ ...unsigned, raw: JSON.stringify({ ...payload, ownerApproved: true }) }, x.rt)).status, 400);
 });
+
+// The HTTP entry points and runner wiring are the boundary, not just the adapter.
+test("EDTL entry points have no public photo dispatch or unattended Reel approval", async () => {
+  const { readFileSync } = await import("node:fs");
+  const source = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+  const worker = readFileSync(new URL("../../.github/workflows/daily-run.yml", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /postFacebookPhoto\(/);
+  assert.match(source, /const allowLive = false/);
+  assert.match(source, /reply\(410,/);
+  assert.doesNotMatch(source, /trustedQueue|where\("metaAutoState", "==", "queued"\)/);
+  assert.match(worker, /FACEBOOK_DRAFT_ENABLED: "false"/);
+});

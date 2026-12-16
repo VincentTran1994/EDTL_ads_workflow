@@ -1,3 +1,4 @@
+import { verifyDraftApproval } from "./chat-draft-approval.ts";
 import { createHash } from "node:crypto";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { reelApprovalText } from "../../src/lib/meta-reel.ts";
@@ -208,6 +209,7 @@ const metaPageDraftApproval = defineSecret("META_PAGE_DRAFT_APPROVAL_KEY");
 const metaPageDraftId = defineString("META_PAGE_DRAFT_PAGE_ID", { default: "" });
 const metaPageDraftVersion = defineString("META_PAGE_DRAFT_GRAPH_VERSION", { default: "" });
 const metaPageDraftEnabled = defineString("META_PAGE_DRAFT_ENABLED", { default: "false" });
+const chatDraftPublicKey = defineString("EDTL_CHAT_DRAFT_APPROVAL_PUBLIC_KEY", { default: "" });
 const photoDraftPilot = defineString("EDTL_META_PHOTO_DRAFT_PILOT", { default: "false" });
 /** Verified-owner photo controls and draft-only Reel handoff. */
 
@@ -234,11 +236,21 @@ async function runMetaDraft(req: MetaDraftRequest, reply: (status: number, body:
     if (req.path === "/approved/photo/publish" || req.path === "/dashboard/photo/publish") {
       reply(410, { error: "EDTL does not publish public photos. Publish manually in Meta Business Suite." }); return;
     }
-    const approvePhoto = req.path === "/dashboard/photo";
-    if (!stagePhoto && !approvePhoto && req.path !== "/dashboard/reel") { reply(404, { error: "Unknown action." }); return; }
-    let ownerUid: string | undefined;
-    {
-      if (req.method !== "POST") { reply(405, { error: "Use POST." }); return; }
+    const chatKind = req.path === "/approved/photo/draft" ? "photo" :
+      req.path === "/approved/reel/draft" ? "reel" : undefined;
+    const approvePhoto = req.path === "/dashboard/photo" || chatKind === "photo";
+    const approveReel = req.path === "/dashboard/reel" || chatKind === "reel";
+    if (!stagePhoto && !approvePhoto && !approveReel) { reply(404, { error: "Unknown action." }); return; }
+    if (req.method !== "POST") { reply(405, { error: "Use POST." }); return; }
+    let ownerUid: string;
+    const signed = chatKind && req.is("application/json") ? verifyDraftApproval(
+      req.rawBody?.toString("utf8") ?? "", req.get("x-edtl-chat-draft-signature") ?? "",
+      chatDraftPublicKey.value(), chatKind, Date.now(),
+    ) : null;
+    if (chatKind) {
+      if (!signed) { reply(401, { error: "Signed owner draft approval required." }); return; }
+      ownerUid = "verified-chat-owner";
+    } else {
       const token = /^Bearer ([A-Za-z0-9_.-]{1,8192})$/.exec(req.get("authorization") ?? "")?.[1];
       if (!token) { reply(401, { error: "Owner sign-in required." }); return; }
       const user = await getAuth().verifyIdToken(token).catch(() => null);
@@ -247,6 +259,8 @@ async function runMetaDraft(req: MetaDraftRequest, reply: (status: number, body:
       }
       ownerUid = user.uid;
     }
+    const nonceRef = signed ? db.collection("chatDraftApprovals").doc(signed.nonce) : undefined;
+    const recordNonce = { kind: signed?.kind, sourceId: signed?.id, expiresAt: signed?.expiresAt };
     const photoDrafts = db.collection("privatePhotoDrafts");
     if (stagePhoto) {
       if (!req.is("application/json")) { reply(415, { error: "Use JSON." }); return; }
@@ -275,7 +289,7 @@ async function runMetaDraft(req: MetaDraftRequest, reply: (status: number, body:
       }
       const transfers = db.collection("privatePhotoMetaTransfers");
       const result = await handleMetaPageDraft({
-        path: "/handoff", method: req.method, ownerApproved: !!ownerUid, raw: req.rawBody?.toString("utf8") ?? "",
+        path: "/handoff", method: req.method, ownerApproved: !!ownerUid, raw: signed ? JSON.stringify({ id: signed.id, digest: signed.digest }) : req.rawBody?.toString("utf8") ?? "",
       }, {
         pageId: page, approvalKey: "", enabled: true, now: Date.now,
         load: async id => {
@@ -285,10 +299,12 @@ async function runMetaDraft(req: MetaDraftRequest, reply: (status: number, body:
         claim: async (id, digest) => db.runTransaction(async tx => {
           const ref = transfers.doc(id);
           const [prior, saved, settings] = await Promise.all([tx.get(ref), tx.get(photoDrafts.doc(id)), tx.get(settingsRef)]);
-          if (prior.exists || settings.data()?.killSwitch !== false ||
+          const reused = nonceRef ? (await tx.get(nonceRef)).exists : false;
+          if (reused || (signed && signed.expiresAt <= Date.now()) || prior.exists || settings.data()?.killSwitch !== false ||
               !matchesPublicPhotoReview(saved.data() as PrivatePhotoDraft | undefined, id, digest)) {
             return { claimed: false as const, existing: { status: "needs_review" as const } };
           }
+          if (nonceRef) tx.create(nonceRef, recordNonce);
           tx.create(ref, { id, digest, pageId: page, status: "sending", approvedBy: ownerUid, approvedAt: Date.now() });
           return { claimed: true as const };
         }),
@@ -307,7 +323,7 @@ async function runMetaDraft(req: MetaDraftRequest, reply: (status: number, body:
       reply(result.status, result.body);
       return;
     }
-    if (req.path === "/dashboard/reel") {
+    if (approveReel) {
       const page = metaPageDraftId.value();
       const version = metaPageDraftVersion.value();
       if (metaPageDraftEnabled.value() !== "true" || page !== "1502064836325065" ||
@@ -317,7 +333,7 @@ async function runMetaDraft(req: MetaDraftRequest, reply: (status: number, body:
       if (!req.rawBody || req.rawBody.length > 2048 || !req.is("application/json")) {
         reply(400, { error: "Invalid approval request." }); return;
       }
-      const body: unknown = req.body;
+      const body: unknown = signed ? { id: signed.id, digest: signed.digest } : req.body;
       if (!body || typeof body !== "object" || Array.isArray(body)) {
         reply(400, { error: "Invalid approval request." }); return;
       }
@@ -340,7 +356,10 @@ async function runMetaDraft(req: MetaDraftRequest, reply: (status: number, body:
       }
       const post = await db.runTransaction(async tx => {
         const current = (await tx.get(ref)).data() as PlannedPost | undefined;
-        if ((await tx.get(settingsRef)).data()?.killSwitch !== false || !approvedReel(current, id, digest) || !current) return null;
+        const reused = nonceRef ? (await tx.get(nonceRef)).exists : false;
+        if (reused || (signed && signed.expiresAt <= Date.now()) ||
+            (await tx.get(settingsRef)).data()?.killSwitch !== false || !approvedReel(current, id, digest) || !current) return null;
+        if (nonceRef) tx.create(nonceRef, recordNonce);
         tx.update(ref, { status: "facebook_drafting", metaDraftDigest: digest });
         return current;
       });

@@ -280,7 +280,7 @@ async function runMetaDraft(req: MetaDraftRequest, reply: (status: number, body:
         }),
         send: async draft => {
           if ((await settingsRef.get()).data()?.killSwitch !== false) throw new Error("Meta handoff paused.");
-          return sendUnpublishedMetaPhoto(draft, page, version, metaPageDraftToken.value());
+          return sendUnpublishedMetaPhoto(draft, page, version, metaPageDraftToken.value(), fetch, true);
         },
         finish: async (id, result: MetaPageDraftResult) => {
           const now = Date.now(), batch = db.batch();

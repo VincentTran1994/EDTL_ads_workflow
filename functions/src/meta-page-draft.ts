@@ -89,7 +89,7 @@ async function metaJson<T>(response: Response): Promise<T> {
 
 export async function sendUnpublishedMetaPhoto(
   draft: PrivatePhotoDraft, pageId: string, version: string, pageToken: string,
-  requester: typeof fetch = fetch,
+  requester: typeof fetch = fetch, attachToFeed = false,
 ): Promise<MetaPageDraftResult> {
   if (!numericId.test(pageId) || !/^v\d{1,3}\.\d{1,3}$/.test(version) || !pageToken.trim()) {
     throw new Error("Meta draft destination is not configured.");
@@ -114,19 +114,33 @@ export async function sendUnpublishedMetaPhoto(
   if (typeof photo.id !== "string" || !numericId.test(photo.id)) {
     throw new Error("Meta did not return a photo ID.");
   }
-  if (photo.post_id === undefined || photo.post_id === null) {
+  let postId = photo.post_id;
+  if (attachToFeed && postId == null) {
+    // Page Feed documents published=false, not the draft-type selector.
+    // Never assume this API object is an editable Business Suite draft.
+    try {
+      const attached = await metaJson<{ id?: unknown }>(await requester(base + "/" + pageId + "/feed", {
+        method: "POST", headers, redirect: "error", signal: AbortSignal.timeout(12_000),
+        body: new URLSearchParams({ published: "false", message: draft.caption,
+          attached_media: JSON.stringify([{ media_fbid: photo.id }]) }),
+      }));
+      postId = attached.id;
+      if (typeof postId !== "string") return { status: "needs_review", mediaId: photo.id };
+    } catch { return { status: "needs_review", mediaId: photo.id }; }
+  }
+  if (postId === undefined || postId === null) {
     return { status: "unpublished_media", mediaId: photo.id };
   }
-  if (typeof photo.post_id !== "string" || !new RegExp("^" + pageId + "_\\d{5,32}$").test(photo.post_id)) {
+  if (typeof postId !== "string" || !new RegExp("^" + pageId + "_\\d{5,32}$").test(postId)) {
     return { status: "needs_review", mediaId: photo.id };
   }
-  const details = { mediaId: photo.id, postId: photo.post_id };
+  const details = { mediaId: photo.id, postId };
   try {
     const post = await metaJson<{ id?: unknown; is_published?: unknown }>(await requester(
-      base + "/" + photo.post_id + "?fields=id,is_published",
+      base + "/" + postId + "?fields=id,is_published",
       { method: "GET", headers, redirect: "error", signal: AbortSignal.timeout(6000) },
     ));
-    if (post.id === photo.post_id && post.is_published === false) return { status: "unpublished_post", ...details };
+    if (post.id === postId && post.is_published === false) return { status: "unpublished_post", ...details };
   } catch { /* Provider wrote something. Preserve the IDs and require manual review. */ }
   return { status: "needs_review", ...details };
 }

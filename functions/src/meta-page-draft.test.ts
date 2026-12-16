@@ -71,37 +71,13 @@ test("uncertain result is held for manual review with no automatic second try", 
   assert.deepEqual(counts(), [1, 0]);
 });
 
-test("the only Meta write explicitly uses an unpublished photo draft", async () => {
-  const { draft } = setup();
-  const requests: Array<[string, string | undefined]> = [];
-  const fetchStub: typeof fetch = async (input, init) => {
-    requests.push([String(input), init?.method]);
-    assert.equal(init?.redirect, "error");
-    assert.equal((init?.headers as Record<string, string>).Authorization, "Bearer test-token");
-    if (requests.length === 1) return yes({ id: pageId });
-    if (requests.length === 2) {
-      const data = init?.body as FormData;
-      assert.equal(data.get("published"), "false");
-      assert.equal(data.get("unpublished_content_type"), "DRAFT");
-      assert.equal(data.get("caption"), draft.caption);
-      assert.equal((data.get("source") as File).type, "image/png");
-      assert.equal(data.has("scheduled_publish_time"), false);
-      return yes({ id: "123456", post_id: pageId + "_678901" });
-    }
-    return yes({ id: pageId + "_678901", is_published: false });
-  };
-  const result = await sendUnpublishedMetaPhoto(draft, pageId, "v27.0", "test-token", fetchStub);
-  assert.equal(result.status, "unpublished_post");
-  assert.deepEqual(requests, [[url("/me?fields=id"), "GET"], [url("/" + pageId + "/photos"), "POST"],
-    [url("/" + pageId + "_678901?fields=id,is_published"), "GET"]]);
-});
-
-test("a photo ID alone is not reported as a Page post; wrong Page gets no upload", async () => {
+test("unexpected photo post ID is not followed by a second post; wrong Page gets no upload", async () => {
   const { draft } = setup();
   let calls = 0;
-  const good: typeof fetch = async () => yes(++calls === 1 ? { id: pageId } : { id: "123456" });
-  assert.deepEqual(await sendUnpublishedMetaPhoto(draft, pageId, "v27.0", "test-token", good),
-    { status: "unpublished_media", mediaId: "123456" });
+  const unexpectedPost: typeof fetch = async () =>
+    yes(++calls === 1 ? { id: pageId } : { id: "123456", post_id: pageId + "_678901" });
+  assert.deepEqual(await sendUnpublishedMetaPhoto(draft, pageId, "v27.0", "test-token", unexpectedPost),
+    { status: "needs_review", mediaId: "123456" });
   assert.equal(calls, 2);
   calls = 0;
   const wrong: typeof fetch = async () => { calls++; return yes({ id: "987654321" }); };
@@ -109,13 +85,14 @@ test("a photo ID alone is not reported as a Page post; wrong Page gets no upload
   assert.equal(calls, 1);
 });
 
-test("provider status that is not demonstrably unpublished needs review", async () => {
+test("feed status that is not demonstrably unpublished needs review", async () => {
   const { draft } = setup();
   let calls = 0;
   const fetchStub: typeof fetch = async () => {
     calls++;
     if (calls === 1) return yes({ id: pageId });
-    if (calls === 2) return yes({ id: "123456", post_id: pageId + "_678901" });
+    if (calls === 2) return yes({ id: "123456" });
+    if (calls === 3) return yes({ id: pageId + "_678901" });
     return yes({ id: pageId + "_678901", is_published: true });
   };
   assert.deepEqual(await sendUnpublishedMetaPhoto(draft, pageId, "v27.0", "test-token", fetchStub),
@@ -161,7 +138,7 @@ test("EDTL entry points have no public photo dispatch or unattended Reel approva
   assert.match(worker, /FACEBOOK_DRAFT_ENABLED: "false"/);
 });
 
-test("gated photo attachment candidate only uses explicit non-public writes without retry", async () => {
+test("photo handoff uploads media then creates an unpublished feed post without retry", async () => {
   const { draft } = setup();
   for (const reject of [false, true]) {
     const calls: string[] = [];
@@ -170,12 +147,17 @@ test("gated photo attachment candidate only uses explicit non-public writes with
       calls.push(pathname);
       if (pathname.endsWith("/me")) return yes({ id: pageId });
       if (pathname.endsWith("/photos")) {
-        assert.equal((init?.body as FormData).get("published"), "false");
+        assert.equal(init?.method, "POST");
+        const form = init?.body as FormData;
+        assert.equal(form.get("published"), "false");
+        assert.equal((form.get("source") as File).type, "image/png");
         return yes({ id: "123456" });
       }
       if (pathname.endsWith("/feed")) {
         const body = init?.body as URLSearchParams;
+        assert.equal(init?.method, "POST");
         assert.equal(body.get("published"), "false");
+        assert.equal(body.get("message"), draft.caption);
         assert.equal(body.get("scheduled_publish_time"), null);
         assert.deepEqual(JSON.parse(body.get("attached_media")!), [{ media_fbid: "123456" }]);
         return reject ? new Response(null, { status: 500 }) : yes({ id: pageId + "_678901" });
@@ -183,7 +165,7 @@ test("gated photo attachment candidate only uses explicit non-public writes with
       assert.equal(init?.method, "GET");
       return yes({ id: pageId + "_678901", is_published: false });
     };
-    const result = await sendUnpublishedMetaPhoto(draft, pageId, "v27.0", "test-token", provider, true);
+    const result = await sendUnpublishedMetaPhoto(draft, pageId, "v27.0", "test-token", provider);
     assert.equal(result.status, reject ? "needs_review" : "unpublished_post");
     assert.equal(calls.filter(call => call.endsWith("/feed")).length, 1);
     assert.equal(calls.length, reject ? 3 : 4);

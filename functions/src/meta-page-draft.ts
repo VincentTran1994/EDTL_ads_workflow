@@ -89,7 +89,7 @@ async function metaJson<T>(response: Response): Promise<T> {
 
 export async function sendUnpublishedMetaPhoto(
   draft: PrivatePhotoDraft, pageId: string, version: string, pageToken: string,
-  requester: typeof fetch = fetch, attachToFeed = false,
+  requester: typeof fetch = fetch,
 ): Promise<MetaPageDraftResult> {
   if (!numericId.test(pageId) || !/^v\d{1,3}\.\d{1,3}$/.test(version) || !pageToken.trim()) {
     throw new Error("Meta draft destination is not configured.");
@@ -104,8 +104,6 @@ export async function sendUnpublishedMetaPhoto(
   if (existingPage.id !== pageId) throw new Error("Page token did not match the configured Page.");
   const form = new FormData();
   form.set("published", "false");
-  form.set("unpublished_content_type", "DRAFT");
-  form.set("caption", draft.caption);
   form.set("source", new Blob([Uint8Array.from(bytes)], { type: draft.imageType }),
     draft.imageType === "image/png" ? "draft.png" : "draft.jpg");
   const photo = await metaJson<{ id?: unknown; post_id?: unknown }>(await requester(base + "/" + pageId + "/photos", {
@@ -114,23 +112,17 @@ export async function sendUnpublishedMetaPhoto(
   if (typeof photo.id !== "string" || !numericId.test(photo.id)) {
     throw new Error("Meta did not return a photo ID.");
   }
-  let postId = photo.post_id;
-  if (attachToFeed && postId == null) {
-    // Page Feed documents published=false, not the draft-type selector.
-    // Never assume this API object is an editable Business Suite draft.
-    try {
-      const attached = await metaJson<{ id?: unknown }>(await requester(base + "/" + pageId + "/feed", {
-        method: "POST", headers, redirect: "error", signal: AbortSignal.timeout(12_000),
-        body: new URLSearchParams({ published: "false", message: draft.caption,
-          attached_media: JSON.stringify([{ media_fbid: photo.id }]) }),
-      }));
-      postId = attached.id;
-      if (typeof postId !== "string") return { status: "needs_review", mediaId: photo.id };
-    } catch { return { status: "needs_review", mediaId: photo.id }; }
-  }
-  if (postId === undefined || postId === null) {
-    return { status: "unpublished_media", mediaId: photo.id };
-  }
+  // If Meta created a post during the media-only upload, don't create a duplicate.
+  if (photo.post_id != null) return { status: "needs_review", mediaId: photo.id };
+  let postId: unknown;
+  try {
+    const attached = await metaJson<{ id?: unknown }>(await requester(base + "/" + pageId + "/feed", {
+      method: "POST", headers, redirect: "error", signal: AbortSignal.timeout(12_000),
+      body: new URLSearchParams({ published: "false", message: draft.caption,
+        attached_media: JSON.stringify([{ media_fbid: photo.id }]) }),
+    }));
+    postId = attached.id;
+  } catch { return { status: "needs_review", mediaId: photo.id }; }
   if (typeof postId !== "string" || !new RegExp("^" + pageId + "_\\d{5,32}$").test(postId)) {
     return { status: "needs_review", mediaId: photo.id };
   }

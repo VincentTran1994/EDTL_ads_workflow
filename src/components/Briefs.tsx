@@ -158,7 +158,7 @@ function Detail({ record, post, onEdit, onDecide }: { record: CampaignBriefRecor
   );
 }
 
-function VideoPreview({video, campaignId}: {campaignId: string; video: NonNullable<CampaignBriefRecord["video"]>}) {
+export function VideoPreview({video, campaignId}: {campaignId: string; video: NonNullable<CampaignBriefRecord["video"]>}) {
   const [failed, setFailed] = useState(false);
   let url: string | undefined;
   const [storedUrl, setStoredUrl] = useState("");

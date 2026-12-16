@@ -254,8 +254,7 @@ jobs:
       id-token: write
     env:
       WIF_PROVIDER: ${{ vars.EDTL_ADS_META_DRAFT_WIF_PROVIDER }}
-      PHOTO_APPROVAL_PUBLISH: ${{ vars.EDTL_ADS_DASHBOARD_PHOTO_PUBLISH_ENABLED }}
-      CHAT_APPROVAL_PUBLIC_KEY: ${{ vars.EDTL_ADS_CHAT_PHOTO_APPROVAL_PUBLIC_KEY }}
+
       AUTO_ENABLED: ${{ vars.EDTL_ADS_META_AUTO_ENABLED }}
       HANDOFF_ENABLED: ${{ vars.EDTL_ADS_META_DRAFT_HANDOFF_ENABLED }}
       RUNTIME: campaign-meta-draft-runtime@edtl-ads.iam.gserviceaccount.com
@@ -265,7 +264,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$WIF_PROVIDER" =~ ^projects/619070741695/locations/global/workloadIdentityPools/[a-z0-9-]+/providers/[a-z0-9-]+$ ]]
-          [[ -z "$PHOTO_APPROVAL_PUBLISH" || "$PHOTO_APPROVAL_PUBLISH" == true || "$PHOTO_APPROVAL_PUBLISH" == false ]]
+
           [[ -z "$AUTO_ENABLED" || "$AUTO_ENABLED" == true || "$AUTO_ENABLED" == false ]]
           [[ -z "$HANDOFF_ENABLED" || "$HANDOFF_ENABLED" == true || "$HANDOFF_ENABLED" == false ]]
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -314,7 +313,7 @@ jobs:
             --quiet --gen2 --project edtl-ads --region us-central1 \
             --runtime nodejs22 --source "$src" --entry-point campaignMetaDraft --trigger-http \
             --service-account "$RUNTIME" --build-service-account="projects/edtl-ads/serviceAccounts/$BUILDER" \
-            --timeout 110s --max-instances 2 --update-env-vars "META_PAGE_DRAFT_ENABLED=${HANDOFF_ENABLED:-false},EDTL_DASHBOARD_PHOTO_PUBLISH_ENABLED=${PHOTO_APPROVAL_PUBLISH:-false},EDTL_CHAT_PHOTO_APPROVAL_PUBLIC_KEY=${CHAT_APPROVAL_PUBLIC_KEY:-}"
+            --timeout 110s --max-instances 2 --update-env-vars "META_PAGE_DRAFT_ENABLED=${HANDOFF_ENABLED:-false},EDTL_DASHBOARD_PHOTO_PUBLISH_ENABLED=false,EDTL_META_PHOTO_DRAFT_PILOT=false"
       - name: Update the preconfigured private scheduler function
         run: |
           set -euo pipefail
@@ -346,7 +345,7 @@ jobs:
       - name: Verify all dashboard routes reject anonymous requests without sending anything
         run: |
           set -euo pipefail
-          for kind in photo/draft photo/publish reel; do
+          for kind in photo/draft photo reel; do
             code="$(curl --silent --show-error --max-time 20 --output "$RUNNER_TEMP/meta-denied.json" --write-out '%{http_code}' \
               --request POST --header 'Content-Type: application/json' --data '{}' \
               "https://us-central1-edtl-ads.cloudfunctions.net/campaignMetaDraft/dashboard/$kind")"
@@ -354,13 +353,74 @@ jobs:
             jq -e '.error == "Owner sign-in required."' "$RUNNER_TEMP/meta-denied.json" >/dev/null
           done
 
+  rendered-video-intake:
+    if: vars.EDTL_ADS_RENDERED_INTAKE_DEPLOY_ENABLED == 'true'
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: edtl-ads-rendered-video-production
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      WIF_PROVIDER: ${{ vars.EDTL_ADS_RENDERED_INTAKE_WIF_PROVIDER }}
+      DEPLOYER: ${{ vars.EDTL_ADS_RENDERED_INTAKE_DEPLOYER }}
+      RUNTIME: ${{ vars.EDTL_ADS_RENDERED_INTAKE_RUNTIME }}
+      BUILDER: ${{ vars.EDTL_ADS_RENDERED_INTAKE_BUILDER }}
+      BUCKET: ${{ vars.EDTL_RENDERED_VIDEO_BUCKET }}
+    steps:
+      - name: Check scoped deployment inputs
+        run: |
+          set -euo pipefail
+          [[ "$WIF_PROVIDER" =~ ^projects/619070741695/locations/global/workloadIdentityPools/[a-z0-9-]+/providers/[a-z0-9-]+$ ]]
+          for account in "$DEPLOYER" "$RUNTIME" "$BUILDER"; do
+            [[ "$account" =~ ^[a-z0-9-]+@edtl-ads[.]iam[.]gserviceaccount[.]com$ ]]
+          done
+          [[ "$RUNTIME" != "$DEPLOYER" && "$BUILDER" != "$DEPLOYER" && "$RUNTIME" != "$BUILDER" ]]
+          [[ "$BUCKET" =~ ^edtl-ads-[a-z0-9-]{3,45}$ ]]
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - run: npm ci && npm run build:intake
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+        with:
+          workload_identity_provider: ${{ vars.EDTL_ADS_RENDERED_INTAKE_WIF_PROVIDER }}
+          service_account: ${{ vars.EDTL_ADS_RENDERED_INTAKE_DEPLOYER }}
+      - name: Update only the preconfigured campaign intake
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          gcloud functions describe campaignIntake --gen2 --project edtl-ads --region us-central1 --format=json |
+            jq -e --arg runtime "$RUNTIME" --arg builder "$BUILDER" '
+              .state == "ACTIVE" and .buildConfig.entryPoint == "campaignIntake"
+              and .serviceConfig.serviceAccountEmail == $runtime
+              and (.buildConfig.serviceAccount // "" | endswith("/serviceAccounts/" + $builder))
+              and any(.serviceConfig.secretEnvironmentVariables[]?; .key == "INTAKE_TOKEN_HASHES" and .secret == "INTAKE_TOKEN_HASHES")
+            ' >/dev/null
+          src="$(mktemp -d)"
+          mkdir "$src/lib"
+          cp functions/package.json functions/package-lock.json "$src/"
+          cp functions/lib/index.cjs "$src/lib/"
+          gcloud functions deploy campaignIntake --quiet --gen2 --project edtl-ads --region us-central1 \
+            --runtime nodejs22 --source "$src" --entry-point campaignIntake --trigger-http \
+            --service-account "$RUNTIME" --build-service-account="projects/edtl-ads/serviceAccounts/$BUILDER" \
+            --timeout 30s --max-instances 3 --update-env-vars "EDTL_RENDERED_VIDEO_BUCKET=$BUCKET"
+
   release-status:
     if: ${{ !cancelled() && github.repository == 'VincentTran1994/EDTL_ads_workflow' && github.ref == 'refs/heads/main' }}
-    needs: [verify-merge, validate, private-drafts, hosting, photo-backend, meta-draft-handoff]
+    needs: [verify-merge, validate, private-drafts, hosting, photo-backend, meta-draft-handoff, rendered-video-intake]
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     permissions: {}
     env:
+      INTAKE: ${{ needs.rendered-video-intake.result }}
+      INTAKE_ENABLED: ${{ vars.EDTL_ADS_RENDERED_INTAKE_DEPLOY_ENABLED }}
       MERGE: ${{ needs.verify-merge.result }}
       VALIDATION: ${{ needs.validate.result }}
       DRAFTS: ${{ needs.private-drafts.result }}
@@ -390,10 +450,12 @@ jobs:
             if [[ "$META_DRAFT_DEPLOY_ENABLED" != true ]]; then
               echo 'Meta draft handoff deployment is off pending scoped setup.'
             fi
+            printf 'Rendered-video intake deployment: %s\n' "$INTAKE"
             echo 'This release never uploads or publishes a Facebook post.'
           } >> "$GITHUB_STEP_SUMMARY"
           if [[ "$MERGE" == success && "$VALIDATION" == success && "$DRAFTS" == success && "$HOSTING" == success ]] \
             && [[ "$FACEBOOK" == success || "$FACEBOOK" == skipped ]] \
+            && { [[ "$INTAKE" == success ]] || [[ "$INTAKE_ENABLED" != true && "$INTAKE" == skipped ]]; } \
             && { [[ "$META_DRAFTS" == success ]] || [[ "$META_DRAFT_DEPLOY_ENABLED" != true && "$META_DRAFTS" == skipped ]]; }; then
             echo 'Private draft endpoint, Firestore rules, and live dashboard deployed.'
           else

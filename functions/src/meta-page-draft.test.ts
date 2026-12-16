@@ -148,3 +148,44 @@ test("dashboard photo authorization is server-provided, not a request body field
   const payload = JSON.parse(x.req.raw);
   assert.equal((await handleMetaPageDraft({ ...unsigned, raw: JSON.stringify({ ...payload, ownerApproved: true }) }, x.rt)).status, 400);
 });
+
+// The HTTP entry points and runner wiring are the boundary, not just the adapter.
+test("EDTL entry points have no public photo dispatch or unattended Reel approval", async () => {
+  const { readFileSync } = await import("node:fs");
+  const source = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+  const worker = readFileSync(new URL("../../.github/workflows/daily-run.yml", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /postFacebookPhoto\(/);
+  assert.match(source, /const allowLive = false/);
+  assert.match(source, /reply\(410,/);
+  assert.doesNotMatch(source, /trustedQueue|where\("metaAutoState", "==", "queued"\)/);
+  assert.match(worker, /FACEBOOK_DRAFT_ENABLED: "false"/);
+});
+
+test("gated photo attachment candidate only uses explicit non-public writes without retry", async () => {
+  const { draft } = setup();
+  for (const reject of [false, true]) {
+    const calls: string[] = [];
+    const provider: typeof fetch = async (url, init) => {
+      const pathname = new URL(String(url)).pathname;
+      calls.push(pathname);
+      if (pathname.endsWith("/me")) return yes({ id: pageId });
+      if (pathname.endsWith("/photos")) {
+        assert.equal((init?.body as FormData).get("published"), "false");
+        return yes({ id: "123456" });
+      }
+      if (pathname.endsWith("/feed")) {
+        const body = init?.body as URLSearchParams;
+        assert.equal(body.get("published"), "false");
+        assert.equal(body.get("scheduled_publish_time"), null);
+        assert.deepEqual(JSON.parse(body.get("attached_media")!), [{ media_fbid: "123456" }]);
+        return reject ? new Response(null, { status: 500 }) : yes({ id: pageId + "_678901" });
+      }
+      assert.equal(init?.method, "GET");
+      return yes({ id: pageId + "_678901", is_published: false });
+    };
+    const result = await sendUnpublishedMetaPhoto(draft, pageId, "v27.0", "test-token", provider, true);
+    assert.equal(result.status, reject ? "needs_review" : "unpublished_post");
+    assert.equal(calls.filter(call => call.endsWith("/feed")).length, 1);
+    assert.equal(calls.length, reject ? 3 : 4);
+  }
+});

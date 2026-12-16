@@ -48,7 +48,7 @@ export default function PhotoDrafts({ privateOnly = false, paused = false }: { p
   ), [privateOnly]);
   return <section className="rounded-lg border border-zinc-200 bg-white p-4 shadow-sm">
     <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-zinc-500">{privateOnly ? "Photo drafts" : "Facebook photo promotions"}</h2>
-    <p className="text-sm text-zinc-600">{privateOnly ? "Save a photo and caption here. Only an explicit EDTL approval makes a final photo public on Sevenfold’s Facebook Page." : "Organic posts only. Compare the saved image and caption before approving the exact version in chat. This view never publishes."}</p>
+    <p className="text-sm text-zinc-600">{privateOnly ? "Save a photo and caption here. Only explicit EDTL approval can submit it as an unpublished draft. Final publishing is in Meta." : "Organic posts only. Compare the saved image and caption before approving it in EDTL. This view never publishes."}</p>
     {privateOnly && <SavePhoto />}
     {unavailable ? <p className="mt-3 text-sm text-zinc-500">The private photo queue is not available yet.</p>
       : drafts.length === 0 ? <p className="mt-3 text-sm text-zinc-500">No photo drafts yet.</p>
@@ -81,11 +81,11 @@ export default function PhotoDrafts({ privateOnly = false, paused = false }: { p
   </section>;
 }
 
-async function photoRequest(path: "draft" | "publish", body: object) {
+async function photoRequest(path: "draft" | "handoff", body: object) {
   const user = getAuth(app).currentUser;
   if (!user) throw new Error("Sign in again.");
   const token = await user.getIdToken();
-  return fetch(photoEndpoint + "/" + path, { method: "POST", cache: "no-store", redirect: "error",
+  return fetch((path === "handoff" ? photoEndpoint : photoEndpoint + "/" + path), { method: "POST", cache: "no-store", redirect: "error",
     headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify(body) });
 }
 
@@ -150,25 +150,25 @@ function PublishPhoto({ draft, paused }: { draft: PhotoDraft; paused: boolean })
     if (!confirm || paused || lock.current) return;
     lock.current = true; setBusy(true); setMessage("");
     try {
-      const r = await photoRequest("publish", { id: draft.id, digest: draft.digest });
+      const r = await photoRequest("handoff", { id: draft.id, digest: draft.digest });
       const result = await r.json().catch(() => null);
       if (r.status === 401 || r.status === 403 || r.status === 503) {
-        setMessage(result?.error ?? "Publishing is unavailable. Nothing was sent.");
+        setMessage(result?.error ?? "Draft handoff is unavailable. Nothing was sent.");
         lock.current = false; return;
       }
       setConfirm(false);
-      setMessage(r.ok && result?.status === "published" ? "Published on Facebook."
-        : "Publication not confirmed. Check the Page before trying again.");
-    } catch { setConfirm(false); setMessage("Publication not confirmed. Check the Page before trying again."); }
+      setMessage(r.ok && result?.status === "unpublished_post" ? "Meta accepted an unpublished post. Verify it in Business Suite."
+        : "Reviewable draft not confirmed. Check Meta Business Suite before trying again.");
+    } catch { setConfirm(false); setMessage("Reviewable draft not confirmed. Check Meta Business Suite before trying again."); }
     finally { setBusy(false); }
   }
-  if (paused) return <p className="text-sm text-zinc-600">Facebook publishing is paused.</p>;
+  if (paused) return <p className="text-sm text-zinc-600">Facebook draft handoff is paused.</p>;
   return <div className="space-y-2 text-sm">
-    {!confirm && !message && <button type="button" className="rounded border px-3 py-2" onClick={() => setConfirm(true)}>Review for publishing</button>}
+    {!confirm && !message && <button type="button" className="rounded border px-3 py-2" onClick={() => setConfirm(true)}>Review before sending</button>}
     {confirm && <div className="space-y-2 rounded border p-3">
-      <p>This will publish the exact photo and caption above publicly on Sevenfold’s Facebook Page now. No boost or ad spend.</p>
+      <p>Send this exact photo and caption as an unpublished draft. Only you can publish it in Meta Business Suite.</p>
       <button type="button" className="rounded bg-zinc-900 px-3 py-2 text-white" disabled={busy} onClick={() => void publish()}>
-        {busy ? "Publishing…" : "Approve & publish now"}
+        {busy ? "Sending…" : "Approve & send draft"}
       </button>{" "}
       <button type="button" className="underline" disabled={busy} onClick={() => setConfirm(false)}>Cancel</button>
     </div>}

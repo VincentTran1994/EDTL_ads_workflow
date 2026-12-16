@@ -27,6 +27,7 @@ export interface PlannedPost {
   script: string;
   caption: string;
   videoUrl?: string;
+  storedVideo?: { objectName: string; generation: string };
   briefId?: string;
   postedTo?: string[];
   platforms: Platform[];

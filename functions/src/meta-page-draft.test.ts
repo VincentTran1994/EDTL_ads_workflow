@@ -160,3 +160,32 @@ test("EDTL entry points have no public photo dispatch or unattended Reel approva
   assert.doesNotMatch(source, /trustedQueue|where\("metaAutoState", "==", "queued"\)/);
   assert.match(worker, /FACEBOOK_DRAFT_ENABLED: "false"/);
 });
+
+test("gated photo attachment candidate only uses explicit non-public writes without retry", async () => {
+  const { draft } = setup();
+  for (const reject of [false, true]) {
+    const calls: string[] = [];
+    const provider: typeof fetch = async (url, init) => {
+      const pathname = new URL(String(url)).pathname;
+      calls.push(pathname);
+      if (pathname.endsWith("/me")) return yes({ id: pageId });
+      if (pathname.endsWith("/photos")) {
+        assert.equal((init?.body as FormData).get("published"), "false");
+        return yes({ id: "123456" });
+      }
+      if (pathname.endsWith("/feed")) {
+        const body = init?.body as URLSearchParams;
+        assert.equal(body.get("published"), "false");
+        assert.equal(body.get("scheduled_publish_time"), null);
+        assert.deepEqual(JSON.parse(body.get("attached_media")!), [{ media_fbid: "123456" }]);
+        return reject ? new Response(null, { status: 500 }) : yes({ id: pageId + "_678901" });
+      }
+      assert.equal(init?.method, "GET");
+      return yes({ id: pageId + "_678901", is_published: false });
+    };
+    const result = await sendUnpublishedMetaPhoto(draft, pageId, "v27.0", "test-token", provider, true);
+    assert.equal(result.status, reject ? "needs_review" : "unpublished_post");
+    assert.equal(calls.filter(call => call.endsWith("/feed")).length, 1);
+    assert.equal(calls.length, reject ? 3 : 4);
+  }
+});

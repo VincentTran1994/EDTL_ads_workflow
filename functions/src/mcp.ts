@@ -1,4 +1,5 @@
 import { authenticate, handleIntake, INTAKE_PATH, MAX_BODY_BYTES } from "../../server/intake/handler.ts";
+import { attachRenderedVideo, beginRenderedUpload } from "./video-storage.ts";
 import { attachCampaignVideo } from "./video.ts";
 import type { IntakeStore } from "../../server/intake/store.ts";
 
@@ -61,11 +62,23 @@ export async function handleCampaignMcp(
       required: ["campaignId", "providerVideoId", "title", "caption", "script"],
       anyOf: [{required:["playbackUrl"]},{required:["sourceUrl"]}],
       properties: Object.fromEntries(["campaignId", "providerVideoId", "playbackUrl", "sourceUrl", "title", "caption", "script"].map(k => [k, {type:"string"}])) }
-  }] });
+  }, ...(tokenAssistant ? [
+    { name: "beginRenderedUpload", description: "Reserve a short-lived private Cloud Storage URL for an MP4 on a campaign you created. PUT the exact MP4 bytes with all returned headers.", inputSchema: { type: "object", required: ["campaignId", "bytes"], additionalProperties: false, properties: {campaignId: {type:"string"}, bytes: {type:"integer", minimum:12, maximum:104857600}} } },
+    { name: "attachRenderedVideo", description: "Verify and attach an uploaded MP4 to an EDTL campaign. Saves for dashboard review only; does not send to Meta.", inputSchema: {type:"object", required:["campaignId","uploadId","title","caption","script"], additionalProperties:false, properties:Object.fromEntries(["campaignId","uploadId","title","caption","script"].map(k=>[k,{type:"string"}]))} },
+  ] : [])] });
   if (request.method !== "tools/call") return error(-32601, "Method not found");
   const params = isObject(request.params) ? request.params : {};
   const args = params.arguments;
   if (!isObject(args)) return error(-32602, "Invalid arguments");
+  if (params.name === "beginRenderedUpload" || params.name === "attachRenderedVideo") {
+    if (!tokenAssistant) return error(-32602, "Unknown tool");
+    try {
+      const value = await (params.name === "beginRenderedUpload" ? beginRenderedUpload : attachRenderedVideo)(args, tokenAssistant);
+      return result({content:[{type:"text",text:JSON.stringify(value)}],isError:false});
+    } catch {
+      return result({content:[{type:"text",text:"Rendered video request failed. Check campaign status, upload expiry and storage configuration."}],isError:true});
+    }
+  }
   if (params.name === "attachCampaignVideo") {
     try {
       const video = await attachCampaignVideo(args, assistant);

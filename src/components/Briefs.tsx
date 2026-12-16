@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import { getAuth } from "firebase/auth";
+import { app } from "@/lib/firebase";
 import { validatePlaybackUrl } from "@/lib/playback";
 import { AUDIENCES, CTA_TYPES, OBJECTIVES, PRODUCTS, PRODUCT_LABELS, TONES, validateBrief } from "@/lib/brief";
 import type { CampaignBrief, Product } from "@/lib/brief";
@@ -101,7 +103,7 @@ function Detail({ record, post, onEdit, onDecide }: { record: CampaignBriefRecor
         <span>Video / Facebook draft: <b>{record.video ? "ready for review" : post ? post.status.replaceAll("_", " ") : "not started"}</b></span>
         <span>Paid launch: <b>disabled</b></span>
       </div>
-      {record.video && <VideoPreview key={record.video.providerVideoId + record.video.updatedAt} video={record.video} />}
+      {record.video && <VideoPreview key={record.video.providerVideoId + record.video.updatedAt} video={record.video} campaignId={record.id} />}
       {record.warnings.map((w) => <p key={w} className="rounded bg-amber-50 p-2 text-amber-800">{w}</p>)}
 
       <div className="grid gap-3 md:grid-cols-3">
@@ -156,15 +158,34 @@ function Detail({ record, post, onEdit, onDecide }: { record: CampaignBriefRecor
   );
 }
 
-function VideoPreview({video}: {video: NonNullable<CampaignBriefRecord["video"]>}) {
+function VideoPreview({video, campaignId}: {campaignId: string; video: NonNullable<CampaignBriefRecord["video"]>}) {
   const [failed, setFailed] = useState(false);
   let url: string | undefined;
-  try { url = validatePlaybackUrl(video.playbackUrl); } catch { /* Old storage-only record or unsupported URL. */ }
+  const [storedUrl, setStoredUrl] = useState("");
+  const [loading, setLoading] = useState(false);
+  async function openStored() {
+    setLoading(true); setFailed(false);
+    try {
+      const user = getAuth(app).currentUser;
+      if (!user) throw new Error();
+      const res = await fetch("https://us-central1-edtl-ads.cloudfunctions.net/campaignIntake/dashboard/rendered-video", {
+        method:"POST", cache:"no-store", redirect:"error",
+        headers:{ Authorization:"Bearer " + await user.getIdToken(), "Content-Type":"application/json" },
+        body:JSON.stringify({campaignId}),
+      });
+      if (!res.ok) throw new Error();
+      setStoredUrl((await res.json()).playbackUrl);
+    } catch { setFailed(true); } finally { setLoading(false); }
+  }
+  if (video.provider === "gcs") url = storedUrl;
+  else try { url = validatePlaybackUrl(video.playbackUrl); } catch { /* Old storage-only record or unsupported URL. */ }
   return <section className="space-y-2 rounded border p-3">
     <strong>{video.title}</strong>
     <p>{video.caption}</p><p className="text-xs text-zinc-500">{video.script}</p>
     {url && <video controls playsInline preload="none" className="max-h-96 w-full rounded bg-black" src={url} onError={() => setFailed(true)} onLoadedData={() => setFailed(false)} />}
-    {(!url || failed) && <p role="alert" className="text-sm text-amber-800">Playback unavailable. Ask the Sevenfold assistant to retrieve the existing HeyGen video URL and attach it again; no new generation is needed. Video ID: {video.providerVideoId}</p>}
+    {video.provider === "gcs" && <button type="button" disabled={loading} onClick={() => void openStored()}>{loading ? "Loading…" : url ? "Refresh private preview" : "Load private preview"}</button>}
+    {video.provider === "gcs" && failed && <p role="alert">Private preview unavailable. Try refreshing while signed in.</p>}
+    {video.provider !== "gcs" && (!url || failed) && <p role="alert" className="text-sm text-amber-800">Playback unavailable. Ask the Sevenfold assistant to retrieve the existing HeyGen video URL and attach it again; no new generation is needed. Video ID: {video.providerVideoId}</p>}
     <p className="text-xs text-zinc-500">Hosted by HeyGen. Review only — nothing is sent to Facebook.</p>
   </section>;
 }

@@ -39,7 +39,7 @@ export interface CampaignBriefRecord {
     paidLaunch: "disabled";
   };
   audit: AuditEntry[];
-  video?: { provider: "heygen"; providerVideoId: string; playbackUrl?: string; storagePath?: string; bytes?: number; title: string; caption: string; script: string; status: "ready"; updatedAt: number };
+  video?: { provider: "heygen" | "gcs"; objectName?: string; generation?: string; providerVideoId: string; playbackUrl?: string; storagePath?: string; bytes?: number; title: string; caption: string; script: string; status: "ready"; updatedAt: number };
   postId?: string;
   payloadHash?: string;
 }

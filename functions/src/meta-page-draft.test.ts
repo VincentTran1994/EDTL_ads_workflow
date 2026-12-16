@@ -205,3 +205,15 @@ test("signed chat approval binds media kind, bytes, expiry and draft-only domain
   const legacy = sign(null, Buffer.from("EDTL:photo-approval:v1\n" + raw), privateKey).toString("base64url");
   assert.equal(verifyDraftApproval(raw, legacy, key, "reel", now), null);
 });
+
+test("chat draft sender dry runs both formats without a key or dispatch", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const { fileURLToPath } = await import("node:url");
+  const script = fileURLToPath(new URL("../../scripts/send-approved-meta-draft.mjs", import.meta.url));
+  for (const kind of ["photo", "reel"]) {
+    const result = spawnSync(process.execPath, [script, "--kind", kind, "--id", "draft-1",
+      "--digest", "a".repeat(64), "--approval-ref", "verified-chat-event-1"], { encoding: "utf8", env: {} });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), { mode: "dry_run", kind, id: "draft-1", pageId: "1502064836325065", sent: false });
+  }
+});

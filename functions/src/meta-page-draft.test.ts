@@ -189,3 +189,31 @@ test("gated photo attachment candidate only uses explicit non-public writes with
     assert.equal(calls.length, reject ? 3 : 4);
   }
 });
+
+test("signed chat approval binds media kind, bytes, expiry and draft-only domain", async () => {
+  const { generateKeyPairSync, sign } = await import("node:crypto");
+  const { pageId, verifyDraftApproval, approvalDomain } = await import("./chat-draft-approval.ts");
+  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+  const key = publicKey.export({ type: "spki", format: "der" }).toString("base64url");
+  const data = { version: 1, kind: "reel", pageId, id: "draft-1", digest: "a".repeat(64), nonce: "b".repeat(32), expiresAt: now + 10_000 };
+  const raw = JSON.stringify(data);
+  const signature = sign(null, Buffer.from(approvalDomain + raw), privateKey).toString("base64url");
+  assert.deepEqual(verifyDraftApproval(raw, signature, key, "reel", now), data);
+  assert.equal(verifyDraftApproval(raw, signature, key, "photo", now), null);
+  assert.equal(verifyDraftApproval(raw + " ", signature, key, "reel", now), null);
+  assert.equal(verifyDraftApproval(raw, signature, key, "reel", data.expiresAt), null);
+  const legacy = sign(null, Buffer.from("EDTL:photo-approval:v1\n" + raw), privateKey).toString("base64url");
+  assert.equal(verifyDraftApproval(raw, legacy, key, "reel", now), null);
+});
+
+test("chat draft sender dry runs both formats without a key or dispatch", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const { fileURLToPath } = await import("node:url");
+  const script = fileURLToPath(new URL("../../scripts/send-approved-meta-draft.mjs", import.meta.url));
+  for (const kind of ["photo", "reel"]) {
+    const result = spawnSync(process.execPath, [script, "--kind", kind, "--id", "draft-1",
+      "--digest", "a".repeat(64), "--approval-ref", "verified-chat-event-1"], { encoding: "utf8", env: { NODE_ENV: "test" } });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), { mode: "dry_run", kind, id: "draft-1", pageId: "1502064836325065", sent: false });
+  }
+});

@@ -255,6 +255,7 @@ jobs:
     env:
       WIF_PROVIDER: ${{ vars.EDTL_ADS_META_DRAFT_WIF_PROVIDER }}
 
+      CHAT_DRAFT_PUBLIC_KEY: ${{ vars.EDTL_CHAT_DRAFT_APPROVAL_PUBLIC_KEY }}
       AUTO_ENABLED: ${{ vars.EDTL_ADS_META_AUTO_ENABLED }}
       HANDOFF_ENABLED: ${{ vars.EDTL_ADS_META_DRAFT_HANDOFF_ENABLED }}
       RUNTIME: campaign-meta-draft-runtime@edtl-ads.iam.gserviceaccount.com
@@ -265,6 +266,7 @@ jobs:
           set -euo pipefail
           [[ "$WIF_PROVIDER" =~ ^projects/619070741695/locations/global/workloadIdentityPools/[a-z0-9-]+/providers/[a-z0-9-]+$ ]]
 
+          [[ -z "$CHAT_DRAFT_PUBLIC_KEY" || "$CHAT_DRAFT_PUBLIC_KEY" =~ ^[A-Za-z0-9_-]{59}$ ]]
           [[ -z "$AUTO_ENABLED" || "$AUTO_ENABLED" == true || "$AUTO_ENABLED" == false ]]
           [[ -z "$HANDOFF_ENABLED" || "$HANDOFF_ENABLED" == true || "$HANDOFF_ENABLED" == false ]]
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -313,7 +315,7 @@ jobs:
             --quiet --gen2 --project edtl-ads --region us-central1 \
             --runtime nodejs22 --source "$src" --entry-point campaignMetaDraft --trigger-http \
             --service-account "$RUNTIME" --build-service-account="projects/edtl-ads/serviceAccounts/$BUILDER" \
-            --timeout 110s --max-instances 2 --update-env-vars "META_PAGE_DRAFT_ENABLED=${HANDOFF_ENABLED:-false},EDTL_DASHBOARD_PHOTO_PUBLISH_ENABLED=false,EDTL_META_PHOTO_DRAFT_PILOT=false"
+            --timeout 110s --max-instances 2 --update-env-vars "META_PAGE_DRAFT_ENABLED=${HANDOFF_ENABLED:-false},EDTL_DASHBOARD_PHOTO_PUBLISH_ENABLED=false,EDTL_META_PHOTO_DRAFT_PILOT=false,EDTL_CHAT_DRAFT_APPROVAL_PUBLIC_KEY=${CHAT_DRAFT_PUBLIC_KEY:-}"
       - name: Update the preconfigured private scheduler function
         run: |
           set -euo pipefail

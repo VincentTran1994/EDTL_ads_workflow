@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash, createHmac } from "node:crypto";
-import { handleMetaPageDraft, metaPageDraftApprovalMessage, sendUnpublishedMetaPhoto, type MetaPageDraftResult } from "./meta-page-draft.ts";
+import { handleMetaPageDraft, photoDraftBlock, metaPageDraftApprovalMessage, sendUnpublishedMetaPhoto, type MetaPageDraftResult } from "./meta-page-draft.ts";
 import type { PrivatePhotoDraft } from "./private-photo-draft.ts";
 
 const id = "3f605fcc-751e-4a9a-a83e-9f4439b363ff";
@@ -212,4 +212,21 @@ test("Page credential health distinguishes Meta codes and rejects unknown identi
   assert.equal(Object.values(metaHealthLabels).join(" ").includes("sensitive-token"), false);
   const requester: typeof fetch = async () => { throw new Error("sensitive-token"); };
   assert.equal(await checkMetaIdentity(expected, "v27.0", "test-token", requester), "transient");
+});
+
+
+test("photo pilot is expiring, exact, signed and never overrides pause", () => {
+  const approval = { id: "9d3c577d-1c98-5181-80d0-3b15ef287166", digest: "a".repeat(64) };
+  const expiry = 1797474600000, now = expiry - 5000;
+  const config = `${approval.id}:${approval.digest}:${expiry}`;
+  const dry = { dryRun: true, killSwitch: false };
+  assert.equal(photoDraftBlock(dry, true, approval, config, now), null);
+  assert.equal(photoDraftBlock(dry, true, approval, config, expiry), "dry_run");
+  assert.equal(photoDraftBlock(dry, true, null, config, now), "dry_run");
+  assert.equal(photoDraftBlock(dry, true, { ...approval, digest: "b".repeat(64) }, config, now), "dry_run");
+  assert.equal(photoDraftBlock(dry, true, approval, "", now), "dry_run");
+  assert.equal(photoDraftBlock({ dryRun: true, killSwitch: true }, true, approval, config, now), "paused");
+  assert.equal(photoDraftBlock(undefined, true, approval, config, now), "paused");
+  assert.equal(photoDraftBlock(dry, false, approval, config, now), "disabled");
+  assert.equal(photoDraftBlock({ dryRun: false, killSwitch: false }, true, null, "", now), null);
 });

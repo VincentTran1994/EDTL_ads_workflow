@@ -315,7 +315,7 @@ jobs:
             --quiet --gen2 --project edtl-ads --region us-central1 \
             --runtime nodejs22 --source "$src" --entry-point campaignMetaDraft --trigger-http \
             --service-account "$RUNTIME" --build-service-account="projects/edtl-ads/serviceAccounts/$BUILDER" \
-            --timeout 110s --max-instances 2 --update-env-vars "META_PAGE_DRAFT_ENABLED=${HANDOFF_ENABLED:-false},EDTL_DASHBOARD_PHOTO_PUBLISH_ENABLED=false,EDTL_META_PHOTO_DRAFT_PILOT=true,EDTL_CHAT_DRAFT_APPROVAL_PUBLIC_KEY=${CHAT_DRAFT_PUBLIC_KEY:-}"
+            --timeout 110s --max-instances 2 --update-env-vars "META_PAGE_DRAFT_ENABLED=${HANDOFF_ENABLED:-false},EDTL_DASHBOARD_PHOTO_PUBLISH_ENABLED=false,EDTL_META_PHOTO_DRAFT_PILOT=true,EDTL_META_PHOTO_TEST_APPROVAL=9d3c577d-1c98-5181-80d0-3b15ef287166:a4a2ae6d0406a61c1261a7bea47511f3b25d8da87e9fd2b03569e8704dc34eb1:1797474600000,EDTL_CHAT_DRAFT_APPROVAL_PUBLIC_KEY=${CHAT_DRAFT_PUBLIC_KEY:-}"
       - name: Update the preconfigured private scheduler function
         run: |
           set -euo pipefail

@@ -87,18 +87,14 @@ async function metaJson<T>(response: Response): Promise<T> {
   return data as T;
 }
 
-// An explicit, expiring signed pilot may send only one approved unpublished photo.
+// Owner-approved draft handoff is separate from the automated worker's dry-run.
 export function photoDraftBlock(
-  settings: { dryRun?: unknown; killSwitch?: unknown } | undefined,
-  enabled: boolean, signed: { id: string; digest: string } | null | undefined,
-  pilot: string, now: number,
-): "disabled" | "paused" | "dry_run" | null {
+  settings: { killSwitch?: unknown } | undefined,
+  enabled: boolean,
+): "disabled" | "paused" | null {
   if (!enabled) return "disabled";
   if (settings?.killSwitch !== false) return "paused";
-  if (settings.dryRun === false) return null;
-  const match = /^([a-f0-9-]{36}):([a-f0-9]{64}):([0-9]{13})$/.exec(pilot);
-  return match && signed && signed.id === match[1] && signed.digest === match[2] &&
-    Number(match[3]) > now ? null : "dry_run";
+  return null;
 }
 
 export async function sendUnpublishedMetaPhoto(

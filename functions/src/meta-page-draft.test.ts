@@ -157,6 +157,7 @@ test("photo handoff uploads media then creates an unpublished feed post without 
         const body = init?.body as URLSearchParams;
         assert.equal(init?.method, "POST");
         assert.equal(body.get("published"), "false");
+        assert.equal(body.get("unpublished_content_type"), "DRAFT");
         assert.equal(body.get("message"), draft.caption);
         assert.equal(body.get("scheduled_publish_time"), null);
         assert.deepEqual(JSON.parse(body.get("attached_media")!), [{ media_fbid: "123456" }]);

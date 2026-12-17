@@ -8,7 +8,7 @@ const numericId = /^\d{5,32}$/;
 const hash = (s: string | Uint8Array) => createHash("sha256").update(s).digest("hex");
 
 export type MetaPageDraftResult = {
-  status: "unpublished_post" | "unpublished_media" | "needs_review";
+  status: "unpublished_post" | "unpublished_media" | "needs_review" | "published";
   mediaId?: string;
   postId?: string;
 };
@@ -145,4 +145,34 @@ export async function sendUnpublishedMetaPhoto(
     if (post.id === postId && post.is_published === false) return { status: "unpublished_post", ...details };
   } catch { /* Provider wrote something. Preserve the IDs and require manual review. */ }
   return { status: "needs_review", ...details };
+}
+
+/** Promote only the exact already-verified Page post and reconcile uncertain writes by reading, never rewriting. */
+export async function publishVerifiedMetaPhoto(
+  source: MetaPageDraftResult, page: string, version: string, token: string,
+  beforeWrite: (ids: {mediaId:string;postId:string}) => Promise<void>, requester: typeof fetch = fetch,
+): Promise<MetaPageDraftResult> {
+  const {mediaId,postId}=source;
+  if (source.status !== "unpublished_post" || page !== "1502064836325065" ||
+      !/^v\d{1,3}\.\d{1,3}$/.test(version) || !token.trim() || !mediaId || !numericId.test(mediaId) ||
+      !postId || !/^1502064836325065_\d{5,32}$/.test(postId)) return {...source,status:"needs_review"};
+  const ids={mediaId,postId}, target="https://graph.facebook.com/"+version+"/"+postId;
+  const headers={Authorization:"Bearer "+token};
+  const read=async()=>metaJson<{id?:unknown;is_published?:unknown}>(await requester(target+"?fields=id,is_published",{
+    method:"GET",headers,redirect:"error",signal:AbortSignal.timeout(6000),
+  }));
+  try {
+    const before=await read();
+    if(before.id!==postId||before.is_published!==false)return {status:"needs_review",...ids};
+    await beforeWrite(ids);
+  } catch { return {status:"needs_review",...ids}; }
+  try {
+    await requester(target,{method:"POST",headers,redirect:"error",signal:AbortSignal.timeout(12000),
+      body:new URLSearchParams({is_published:"true"})});
+  } catch { /* Ambiguous transport outcome: do not retry the write. */ }
+  try {
+    const after=await read();
+    if(after.id===postId&&after.is_published===true)return {status:"published",...ids};
+  } catch { /* Leave the known IDs for manual reconciliation. */ }
+  return {status:"needs_review",...ids};
 }

@@ -165,7 +165,7 @@ export const campaignPhoto = onRequest({
   }
 });
 
-import { handleMetaPageDraft, sendUnpublishedMetaPhoto, type MetaPageDraftResult } from "./meta-page-draft.ts";
+import { handleMetaPageDraft, photoDraftBlock, sendUnpublishedMetaPhoto, type MetaPageDraftResult } from "./meta-page-draft.ts";
 import { handlePrivatePhotoDraft, matchesPublicPhotoReview } from "./private-photo-draft.ts";
 const privatePhotoDraftHash = defineSecret("PRIVATE_PHOTO_DRAFT_TOKEN_HASH");
 /** A separate endpoint with no Page token, publish action, or approval signer. */
@@ -212,6 +212,7 @@ const metaPageDraftVersion = defineString("META_PAGE_DRAFT_GRAPH_VERSION", { def
 const metaPageDraftEnabled = defineString("META_PAGE_DRAFT_ENABLED", { default: "false" });
 const chatDraftPublicKey = defineString("EDTL_CHAT_DRAFT_APPROVAL_PUBLIC_KEY", { default: "" });
 const photoDraftPilot = defineString("EDTL_META_PHOTO_DRAFT_PILOT", { default: "false" });
+const photoDraftExactTest = defineString("EDTL_META_PHOTO_TEST_APPROVAL", { default: "" });
 /** Verified-owner photo controls and draft-only Reel handoff. */
 
 export const campaignMetaDraft = onRequest({
@@ -283,12 +284,14 @@ async function runMetaDraft(req: MetaDraftRequest, reply: (status: number, body:
     }
     if (approvePhoto) {
       if (!req.is("application/json")) { reply(415, { error: "Use JSON." }); return; }
-      const paused = (settings: FirebaseFirestore.DocumentData | undefined) =>
-        settings?.dryRun !== false || settings.killSwitch !== false;
       const page = metaPageDraftId.value(), version = metaPageDraftVersion.value();
-      if (photoDraftPilot.value() !== "true" || page !== "1502064836325065" ||
-          !/^v\d{1,3}\.\d{1,3}$/.test(version) || paused((await settingsRef.get()).data())) {
-        reply(503, { error: "Photo draft handoff is not verified. Save and publish manually in Meta Business Suite." }); return;
+      const block = (settings: FirebaseFirestore.DocumentData | undefined) => photoDraftBlock(
+        settings, photoDraftPilot.value() === "true", signed, photoDraftExactTest.value(), Date.now(),
+      );
+      const reason = page !== "1502064836325065" || !/^v\d{1,3}\.\d{1,3}$/.test(version) ?
+        "destination" : block((await settingsRef.get()).data());
+      if (reason) {
+        reply(503, { error: "Photo draft handoff paused before sending.", reason }); return;
       }
       const transfers = db.collection("privatePhotoMetaTransfers");
       const result = await handleMetaPageDraft({
@@ -303,7 +306,7 @@ async function runMetaDraft(req: MetaDraftRequest, reply: (status: number, body:
           const ref = transfers.doc(id);
           const [prior, saved, settings] = await Promise.all([tx.get(ref), tx.get(photoDrafts.doc(id)), tx.get(settingsRef)]);
           const reused = nonceRef ? (await tx.get(nonceRef)).exists : false;
-          if (reused || (signed && signed.expiresAt <= Date.now()) || prior.exists || paused(settings.data()) ||
+          if (reused || (signed && signed.expiresAt <= Date.now()) || prior.exists || block(settings.data()) ||
               !matchesPublicPhotoReview(saved.data() as PrivatePhotoDraft | undefined, id, digest)) {
             return { claimed: false as const, existing: { status: "needs_review" as const } };
           }
@@ -312,7 +315,7 @@ async function runMetaDraft(req: MetaDraftRequest, reply: (status: number, body:
           return { claimed: true as const };
         }),
         send: async draft => {
-          if (paused((await settingsRef.get()).data())) throw new Error("Meta handoff paused.");
+          if (block((await settingsRef.get()).data())) throw new Error("Meta handoff paused.");
           return sendUnpublishedMetaPhoto(draft, page, version, metaPageDraftToken.value(), fetch);
         },
         finish: async (id, result: MetaPageDraftResult) => {

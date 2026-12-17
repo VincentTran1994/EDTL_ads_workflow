@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createProviders } from "./providers.ts";
 
-const env = {FACEBOOK_DRAFT_ENABLED: "true", FACEBOOK_PAGE_ID: "1502064836325065",
+const env = {NODE_ENV: "test" as const, FACEBOOK_DRAFT_ENABLED: "true", FACEBOOK_PAGE_ID: "1502064836325065",
   FACEBOOK_GRAPH_VERSION: "v27.0", FACEBOOK_PAGE_ACCESS_TOKEN: "fixture-not-a-real-token"};
 const id = "123456789";
 const upload = "https://rupload.facebook.com/fixture";

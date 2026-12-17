@@ -12,6 +12,8 @@ export interface VideoProviders {
   facebook?: {
     start(): Promise<{ id: string; uploadUrl: string }>;
     draft(id: string, uploadUrl: string, videoUrl: string, title: string, caption: string, aiGenerated: boolean): Promise<void>;
+    /** A successful finish is accepted, not proof the public Reel has processed. Never retry blindly. */
+    publish?(id: string, uploadUrl: string, videoUrl: string, title: string, caption: string, aiGenerated: boolean): Promise<{ videoId: string; postId?: string }>;
   };
 }
 
@@ -97,7 +99,8 @@ export function createProviders(env: NodeJS.ProcessEnv, approvedContext: Approve
     },
   };
 
-  if (env.FACEBOOK_DRAFT_ENABLED === "true") {
+  const canPublishReel = env.FACEBOOK_PUBLIC_REEL_ENABLED === "true";
+  if (env.FACEBOOK_DRAFT_ENABLED === "true" || canPublishReel) {
     const version = required("FACEBOOK_GRAPH_VERSION");
     const pageId = required("FACEBOOK_PAGE_ID");
     if (!/^v\d+\.\d+$/.test(version) || !/^\d+$/.test(pageId)) {
@@ -111,6 +114,28 @@ export function createProviders(env: NodeJS.ProcessEnv, approvedContext: Approve
       body: new URLSearchParams(body),
     });
 
+    const sendReel = async (
+      state: "DRAFT" | "PUBLISHED", id: string, uploadUrl: string, videoUrl: string,
+      title: string, caption: string, aiGenerated: boolean,
+    ): Promise<{ videoId: string; postId?: string }> => {
+      if (state === "PUBLISHED" && (!/^\d{5,32}$/.test(id) || new URL(uploadUrl).origin !== "https://rupload.facebook.com"))
+        throw new Error("Invalid Facebook Reel upload session");
+      const uploaded = await request<{ success?: boolean }>("Facebook video upload", uploadUrl, {
+        method: "POST",
+        headers: { Authorization: `OAuth ${token}`, file_url: videoUrl },
+      });
+      if (uploaded.success !== true) throw new Error("Facebook did not accept the video upload");
+      const service = state === "DRAFT" ? "Facebook draft" : "Facebook Reel publish";
+      const finished = await request<{ success?: boolean; post_id?: string }>(service, endpoint, graph({
+        upload_phase: "finish", video_id: id, video_state: state, title, description: caption,
+        is_ai_generated: String(aiGenerated),
+      }));
+      if (finished.success !== true) throw new Error(`${service} was not acknowledged`);
+      const postId = typeof finished.post_id === "string" && /^\d{5,32}(?:_\d{5,32})?$/.test(finished.post_id)
+        ? finished.post_id : undefined;
+      return { videoId: id, ...(postId ? { postId } : {}) };
+    };
+
     providers.facebook = {
       async start() {
         const result = await request<{ video_id?: string; upload_url?: string }>(
@@ -123,17 +148,12 @@ export function createProviders(env: NodeJS.ProcessEnv, approvedContext: Approve
         return { id: result.video_id, uploadUrl: result.upload_url };
       },
       async draft(id, uploadUrl, videoUrl, title, caption, aiGenerated) {
-        const uploaded = await request<{ success?: boolean }>("Facebook video upload", uploadUrl, {
-          method: "POST",
-          headers: { Authorization: `OAuth ${token}`, file_url: videoUrl },
-        });
-        if (!uploaded.success) throw new Error("Facebook did not accept the video upload");
-        const finished = await request<{ success?: boolean }>("Facebook draft", endpoint, graph({
-          upload_phase: "finish", video_id: id, video_state: "DRAFT", title, description: caption,
-          is_ai_generated: String(aiGenerated),
-        }));
-        if (!finished.success) throw new Error("Facebook did not acknowledge the draft");
+        await sendReel("DRAFT", id, uploadUrl, videoUrl, title, caption, aiGenerated);
       },
+      ...(canPublishReel ? {
+        publish: (id: string, uploadUrl: string, videoUrl: string, title: string, caption: string, aiGenerated: boolean) =>
+          sendReel("PUBLISHED", id, uploadUrl, videoUrl, title, caption, aiGenerated),
+      } : {}),
     };
   }
   return providers;

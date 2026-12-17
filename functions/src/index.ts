@@ -212,7 +212,6 @@ const metaPageDraftVersion = defineString("META_PAGE_DRAFT_GRAPH_VERSION", { def
 const metaPageDraftEnabled = defineString("META_PAGE_DRAFT_ENABLED", { default: "false" });
 const chatDraftPublicKey = defineString("EDTL_CHAT_DRAFT_APPROVAL_PUBLIC_KEY", { default: "" });
 const photoDraftPilot = defineString("EDTL_META_PHOTO_DRAFT_PILOT", { default: "false" });
-const photoDraftExactTest = defineString("EDTL_META_PHOTO_TEST_APPROVAL", { default: "" });
 /** Verified-owner photo controls and draft-only Reel handoff. */
 
 export const campaignMetaDraft = onRequest({
@@ -286,7 +285,7 @@ async function runMetaDraft(req: MetaDraftRequest, reply: (status: number, body:
       if (!req.is("application/json")) { reply(415, { error: "Use JSON." }); return; }
       const page = metaPageDraftId.value(), version = metaPageDraftVersion.value();
       const block = (settings: FirebaseFirestore.DocumentData | undefined) => photoDraftBlock(
-        settings, photoDraftPilot.value() === "true", signed, photoDraftExactTest.value(), Date.now(),
+        settings, photoDraftPilot.value() === "true",
       );
       const reason = page !== "1502064836325065" || !/^v\d{1,3}\.\d{1,3}$/.test(version) ?
         "destination" : block((await settingsRef.get()).data());

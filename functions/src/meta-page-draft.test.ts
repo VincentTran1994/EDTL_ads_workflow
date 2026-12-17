@@ -215,18 +215,10 @@ test("Page credential health distinguishes Meta codes and rejects unknown identi
 });
 
 
-test("photo pilot is expiring, exact, signed and never overrides pause", () => {
-  const approval = { id: "9d3c577d-1c98-5181-80d0-3b15ef287166", digest: "a".repeat(64) };
-  const expiry = 1797474600000, now = expiry - 5000;
-  const config = `${approval.id}:${approval.digest}:${expiry}`;
-  const dry = { dryRun: true, killSwitch: false };
-  assert.equal(photoDraftBlock(dry, true, approval, config, now), null);
-  assert.equal(photoDraftBlock(dry, true, approval, config, expiry), "dry_run");
-  assert.equal(photoDraftBlock(dry, true, null, config, now), "dry_run");
-  assert.equal(photoDraftBlock(dry, true, { ...approval, digest: "b".repeat(64) }, config, now), "dry_run");
-  assert.equal(photoDraftBlock(dry, true, approval, "", now), "dry_run");
-  assert.equal(photoDraftBlock({ dryRun: true, killSwitch: true }, true, approval, config, now), "paused");
-  assert.equal(photoDraftBlock(undefined, true, approval, config, now), "paused");
-  assert.equal(photoDraftBlock(dry, false, approval, config, now), "disabled");
-  assert.equal(photoDraftBlock({ dryRun: false, killSwitch: false }, true, null, "", now), null);
+test("manual unpublished handoff respects its enable switch and pause even while worker dry-run remains on", () => {
+  const settings = { dryRun: true, killSwitch: false };
+  assert.equal(photoDraftBlock(settings, true), null);
+  assert.equal(photoDraftBlock({ ...settings, killSwitch: true }, true), "paused");
+  assert.equal(photoDraftBlock(undefined, true), "paused");
+  assert.equal(photoDraftBlock(settings, false), "disabled");
 });

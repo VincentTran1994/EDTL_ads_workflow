@@ -128,7 +128,7 @@ export async function sendUnpublishedMetaPhoto(
   try {
     const attached = await metaJson<{ id?: unknown }>(await requester(base + "/" + pageId + "/feed", {
       method: "POST", headers, redirect: "error", signal: AbortSignal.timeout(12_000),
-      body: new URLSearchParams({ published: "false", message: draft.caption,
+      body: new URLSearchParams({ published: "false", unpublished_content_type: "DRAFT", message: draft.caption,
         attached_media: JSON.stringify([{ media_fbid: photo.id }]) }),
     }));
     postId = attached.id;
